@@ -253,3 +253,23 @@ def test_github_api_mode_without_git(tmp_path, monkeypatch):
         assert json.loads(commit.calls[0].request.content)["parents"] == ["base123"]
         assert ref.called and commit.call_count == 1  # tidak ada auto-push ganda
         assert TOKEN not in "\n".join(res["logs"])
+
+
+def test_push_failure_reported_honestly(tmp_path, monkeypatch):
+    remote, _ = make_local_repo(tmp_path)
+    monkeypatch.setattr(agent_mod, "WORKSPACE_ROOT", tmp_path / "ws")
+    real_git = Agent._git
+
+    async def fake_git(self, *args, **kw):
+        if args and args[0] == "push":
+            return 128, "fatal: Authentication failed"
+        args = tuple(str(remote) if a == "https://github.com/demo/proj.git" else a for a in args)
+        return await real_git(self, *args, **kw)
+    monkeypatch.setattr(Agent, "_git", fake_git)
+    llm = scripted_llm([
+        {"content": "", "tool_calls": [call("write_file", path="c.txt", content="c"), call("git_commit_push", message="c")]},
+        {"content": "Sudah di-push."},
+    ])
+    res = asyncio.run(Agent(llm=llm).run("tambah c.txt", repo_url="https://github.com/demo/proj"))
+    assert res["commit_url"] is None and "BELUM ter-push" in res["summary"]
+    assert "[ERROR] Perubahan belum ter-push ke GitHub" in res["logs"]

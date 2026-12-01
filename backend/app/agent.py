@@ -238,7 +238,8 @@ class Agent:
 
     # ---------------------------------------------------------- logging
     def _secrets(self) -> list[str]:
-        return [s for s in (self.github_token, os.getenv("GITHUB_TOKEN"), os.getenv("OPENROUTER_API_KEY")) if s]
+        extra = [v for k, v in os.environ.items() if k.startswith("GIT_CONFIG_VALUE_") and len(v) >= 12]
+        return [s for s in (self.github_token, os.getenv("GITHUB_TOKEN"), os.getenv("GH_TOKEN"), os.getenv("OPENROUTER_API_KEY"), *extra) if s]
 
     async def log(self, line: str) -> None:
         line = redact(line, self._secrets())
@@ -388,10 +389,11 @@ class Agent:
         env.update({"GIT_AUTHOR_NAME": self.git_author[0], "GIT_AUTHOR_EMAIL": self.git_author[1],
                     "GIT_COMMITTER_NAME": self.git_author[0], "GIT_COMMITTER_EMAIL": self.git_author[1]})
         if not self.github_token:
-            # tanpa token: izinkan credential helper milik server (pengembangan lokal)
-            for k in ("HOME", "XDG_CONFIG_HOME", "GH_TOKEN", "GITHUB_TOKEN"):
-                if os.getenv(k):
-                    env[k] = os.environ[k]
+            # tanpa token: pakai kredensial git milik server (credential helper / GIT_CONFIG_* / proxy).
+            # Hanya untuk proses git — tidak pernah diteruskan ke run_shell.
+            for k, v in os.environ.items():
+                if k in ("HOME", "XDG_CONFIG_HOME", "GH_TOKEN", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY") or k.startswith("GIT_CONFIG_"):
+                    env[k] = v
         return env
 
     async def _git(self, *args: str, cwd: Path | None = None, timeout: int = 180, auth: bool = False) -> tuple[int, str]:
@@ -439,7 +441,10 @@ class Agent:
             return False
         if self.repo["mode"] == "git":
             _, st = await self._git("status", "--porcelain")
-            return bool(st.strip())
+            if st.strip():
+                return True
+            code, ahead = await self._git("rev-list", "--count", f"origin/{self.repo['branch']}..HEAD")
+            return code == 0 and ahead.strip() not in ("", "0")
         return bool(self.changed_files(self.snapshot))
 
     async def git_clone(self, repo_url: str, github_token: str | None = None) -> str:
@@ -516,11 +521,12 @@ class Agent:
         if self.repo["mode"] == "git":
             await self._git("add", "-A", ".")
             code, st = await self._git("status", "--porcelain")
-            if not st.strip():
+            if st.strip():
+                code, out = await self._git("commit", "-m", message)
+                if code != 0:
+                    raise AgentError(f"git commit gagal: {out[-600:]}")
+            elif not await self.has_unpushed():
                 return "Tidak ada perubahan untuk di-commit."
-            code, out = await self._git("commit", "-m", message)
-            if code != 0:
-                raise AgentError(f"git commit gagal: {out[-600:]}")
             code, out = await self._git("push", "origin", f"HEAD:{self.repo['branch']}", auth=True)
             if code != 0:
                 raise AgentError(f"git push gagal: {redact(out, self._secrets())[-800:]}")
@@ -651,6 +657,9 @@ class Agent:
                 await self.log("[OK] " + await self.git_commit_push(f"DEPAI Agent: {prompt.strip().splitlines()[0][:72]}"))
             except AgentError as exc:
                 await self.log(f"[ERROR] {exc}")
+        if self.repo and files_changed and await self.has_unpushed():
+            summary = (summary + "\n\n" if summary else "") + "PERINGATAN: perubahan BELUM ter-push ke GitHub (lihat [ERROR] di log). Periksa GitHub token & izin repo."
+            await self.log("[ERROR] Perubahan belum ter-push ke GitHub")
         await self.log(f"[DONE] {len(files_changed)} file berubah" + (f" · {self.commit_url}" if self.commit_url else ""))
         return {"logs": self.logs, "files_changed": files_changed, "summary": redact(summary, self._secrets()),
                 "commit_url": self.commit_url, "workspace": str(self.workspace), "repo_url": (self.repo or {}).get("url")}
