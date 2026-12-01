@@ -4,30 +4,29 @@ Login admin terpisah dari akun user biasa: username + password owner.
 Password TIDAK disimpan dalam bentuk teks — hanya hash bcrypt. Ganti lewat env:
     ADMIN_USERNAME=...           (default: OLPI STORE)
     ADMIN_PASSWORD_HASH=$2b$...  (hash bcrypt)  atau  ADMIN_PASSWORD=... (teks, di-hash saat start)
-Sesi admin = cookie httpOnly terenkripsi (Fernet) yang berlaku 12 jam.
+Frontend menyimpan username/password admin di localStorage dan mengirimnya lewat header
+X-DEPAI-Admin-User / X-DEPAI-Admin-Pass; backend memverifikasi dengan bcrypt (tanpa cookie/enkripsi).
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
-import json
 import os
 import time
 
-from fastapi import APIRouter, Request, Response
+from urllib.parse import unquote
+
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from app import agent as agent_mod
-from app.api.deps import CurrentUser
 from app.core.config import settings
 from app.core.errors import DepaiError
 from app.database import db
-from app.security.crypto import decrypt_secret, encrypt_secret
 from app.security.passwords import hash_password, verify_password
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
-COOKIE = "depai_admin"
-TTL = 12 * 3600
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "OLPI STORE")
 _DEFAULT_HASH = "$2b$12$csIIKgm0A.jtJy8QCDDHauTpL6ZtsLBDTmg5TJXU8nk7rGgNLTYtm"  # bcrypt default owner
 ADMIN_PASSWORD_HASH = os.getenv("ADMIN_PASSWORD_HASH") or (hash_password(os.environ["ADMIN_PASSWORD"]) if os.getenv("ADMIN_PASSWORD") else _DEFAULT_HASH)
@@ -39,6 +38,7 @@ LINKS = {
 }
 
 _FAILS: dict[str, list[float]] = {}
+_OK_CACHE: dict[tuple[str, str], float] = {}  # (user, sha256(pass)) -> expiry; hindari bcrypt tiap request
 
 
 class LoginIn(BaseModel):
@@ -50,50 +50,52 @@ def _ip(request: Request) -> str:
     return (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
 
 
-def is_admin(request: Request, user: dict) -> bool:
-    raw = request.cookies.get(COOKIE)
-    if not raw:
+def check_credentials(username: str, password: str) -> bool:
+    """Cek username + password owner. Hanya bcrypt — tidak butuh ENCRYPTION_KEY / database."""
+    if not username or not password:
         return False
+    k = (username.strip().upper(), hashlib.sha256(password.encode()).hexdigest())
+    if _OK_CACHE.get(k, 0) > time.time():
+        return True
+    ok_user = hmac.compare_digest(k[0], ADMIN_USERNAME.strip().upper())
     try:
-        data = json.loads(decrypt_secret(raw))
+        ok_pass = verify_password(password, ADMIN_PASSWORD_HASH)
     except Exception:
-        return False
-    return data.get("uid") == str(user["id"]) and float(data.get("exp", 0)) > time.time()
+        ok_pass = False
+    if ok_user and ok_pass:
+        _OK_CACHE[k] = time.time() + 600
+        return True
+    return False
 
 
-def require_admin(request: Request, user: dict) -> None:
-    if not is_admin(request, user):
-        raise DepaiError("Login owner/admin diperlukan.", code="admin_required", status_code=401)
-
-
-@router.post("/login")
-async def login(body: LoginIn, request: Request, response: Response, user=CurrentUser):
-    ip = _ip(request)
+def _rate_check(ip: str) -> list[float]:
     now = time.time()
     fails = [t for t in _FAILS.get(ip, []) if now - t < 900]
     if len(fails) >= 8:
         raise DepaiError("Terlalu banyak percobaan login admin. Coba lagi 15 menit lagi.", code="rate_limit", status_code=429)
-    ok_user = hmac.compare_digest(body.username.strip().upper(), ADMIN_USERNAME.strip().upper())
-    ok_pass = verify_password(body.password, ADMIN_PASSWORD_HASH)
-    if not (ok_user and ok_pass):
-        _FAILS[ip] = fails + [now]
+    return fails
+
+
+def require_admin(request: Request) -> None:
+    """Frontend menyimpan username/password admin di localStorage dan mengirimnya lewat header."""
+    u = unquote(request.headers.get("x-depai-admin-user", ""))
+    p = unquote(request.headers.get("x-depai-admin-pass", ""))
+    ip = _ip(request)
+    fails = _rate_check(ip)
+    if not check_credentials(u, p):
+        _FAILS[ip] = fails + [time.time()]
+        raise DepaiError("Login owner/admin diperlukan.", code="admin_required", status_code=401)
+
+
+@router.post("/login")
+async def login(body: LoginIn, request: Request):
+    ip = _ip(request)
+    fails = _rate_check(ip)
+    if not check_credentials(body.username, body.password):
+        _FAILS[ip] = fails + [time.time()]
         raise DepaiError("Username atau password admin salah.", code="invalid_credentials", status_code=401)
     _FAILS.pop(ip, None)
-    token = encrypt_secret(json.dumps({"uid": str(user["id"]), "exp": now + TTL}))
-    response.set_cookie(COOKIE, token, max_age=TTL, httponly=True, secure=settings.cookie_secure,
-                        samesite=settings.cookie_samesite, path="/api")
     return {"ok": True, "admin": True, "username": ADMIN_USERNAME}
-
-
-@router.post("/logout")
-async def logout(response: Response, user=CurrentUser):
-    response.delete_cookie(COOKIE, path="/api")
-    return {"ok": True}
-
-
-@router.get("/me")
-async def me(request: Request, user=CurrentUser):
-    return {"admin": is_admin(request, user), "username": ADMIN_USERNAME if is_admin(request, user) else None}
 
 
 async def _count(sql: str) -> int:
@@ -105,8 +107,8 @@ async def _count(sql: str) -> int:
 
 
 @router.get("/overview")
-async def overview(request: Request, user=CurrentUser):
-    require_admin(request, user)
+async def overview(request: Request):
+    require_admin(request)
     stats = {
         "users": await _count("SELECT COUNT(*) AS n FROM users"),
         "users_today": await _count("SELECT COUNT(*) AS n FROM users WHERE created_at >= NOW() - INTERVAL '1 day'"),

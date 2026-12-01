@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ from app.database.db import J
 from app.services import context as ctx_svc
 from app.services import files as files_svc
 from app.services import models as model_svc
+from app.services import images as images_svc
 from app.services import openrouter, search, workspace
 from app.tools.registry import TOOLS, ToolContext, ToolResult, schemas
 
@@ -84,6 +86,49 @@ async def execute_tool(user_id, name: str, args: dict, *, project_id, conversati
     return str(execution_id), status, res, None
 
 
+# ------------------------------------------------------------------ image generation
+class _ImageDone(Exception):
+    """Penanda: jawaban berupa gambar sudah selesai (lewati alur chat teks)."""
+
+
+async def _generate_images(user_id, conv, am_id, resolved, api_key, prompt):
+    model = await images_svc.pick_model(resolved.model_key)
+    ev = {"id": uuid.uuid4().hex[:10], "name": "image_generator", "label": "Membuat gambar",
+          "args": {"prompt": prompt[:200], "model": model["id"]}, "status": "running"}
+    yield {"type": "tool_start", **ev}
+    t0 = time.monotonic()
+    try:
+        caption, imgs, usage = await images_svc.generate(api_key, model, prompt, aspect_ratio=images_svc.aspect_from_text(prompt))
+    except DepaiError as exc:
+        ev.update(status="error", output=exc.message)
+        yield {"type": "tool_end", **ev}
+        raise
+    if not imgs:
+        ev.update(status="error", output="Model tidak mengembalikan gambar")
+        yield {"type": "tool_end", **ev}
+        raise DepaiError("Model gambar tidak mengembalikan gambar (mungkin prompt ditolak moderasi). Coba ubah prompt.",
+                         code="no_image", retryable=True)
+    urls = []
+    for mime, data in imgs[:4]:
+        iid = await images_svc.save(user_id, conv["id"], am_id, prompt, model["id"], mime, data)
+        urls.append(f"/api/images/{iid}")
+    ev.update(status="success", output=f"{len(urls)} gambar dibuat dengan {model.get('name') or model['id']}",
+              duration_ms=int((time.monotonic() - t0) * 1000), data={"images": urls})
+    yield {"type": "tool_end", **ev}
+    alt = re.sub(r"[\[\]\n]", " ", prompt)[:120]
+    content = (caption + "\n\n" if caption else "") + "\n\n".join(f"![{alt}]({u})" for u in urls)
+    yield {"type": "token", "content": content}
+    try:
+        await db.execute(
+            "INSERT INTO usage_logs (user_id, conversation_id, message_id, model_key, model_id, mode, purpose, prompt_tokens, "
+            "completion_tokens, total_tokens, cost_usd, latency_ms) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            user_id, conv["id"], am_id, resolved.model_key, model["id"], "normal", "image", usage.get("prompt_tokens") or 0,
+            usage.get("completion_tokens") or 0, usage.get("total_tokens") or 0, usage.get("cost"), int((time.monotonic() - t0) * 1000))
+    except Exception:  # log pemakaian tidak boleh menggagalkan hasil gambar
+        log.warning("usage log image gagal", exc_info=True)
+    yield {"type": "_result", "content": content, "events": [ev], "usage": usage}
+
+
 # ------------------------------------------------------------------ main chat flow
 class ChatRequest(dict):
     pass
@@ -97,6 +142,7 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
     user_id = user["id"]
     us = await ensure_settings(user_id)
     mode = req.get("mode") or "normal"
+    image_mode = mode == "image"  # mode gambar disimpan sebagai 'normal' di DB
     if mode not in ("normal", "search", "computer"):
         mode = "normal"
     text = (req.get("message") or "").strip()
@@ -195,6 +241,19 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
     status, error_msg = "complete", None
 
     try:
+        # ---------- IMAGE GENERATION (DEPAI V2 / V2.0): mode gambar atau prompt "buat gambar …"
+        if (image_mode or (mode == "normal" and not attachments and images_svc.is_image_request(text))) and text:
+            async for ev in _generate_images(user_id, conv, am_id, resolved, api_key, text):
+                if ev["type"] == "_result":
+                    content_parts.append(ev["content"])
+                    events.extend(ev["events"])
+                    usage_tot["prompt_tokens"] += ev["usage"].get("prompt_tokens") or 0
+                    usage_tot["completion_tokens"] += ev["usage"].get("completion_tokens") or 0
+                    usage_tot["cost"] += float(ev["usage"].get("cost") or 0)
+                else:
+                    yield ev
+            raise _ImageDone()
+
         # ---------- system prompt & konteks
         now = datetime.now(timezone.utc).strftime("%A, %d %B %Y %H:%M UTC")
         sys_parts = [resolved.system_prompt, f"Tanggal & waktu sekarang: {now}."]
@@ -371,6 +430,8 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
                 note = f"\n\n> Batas {max_steps} langkah agent tercapai. Ketik **lanjutkan** untuk meneruskan pekerjaan."
                 content_parts.append(note)
                 yield {"type": "token", "content": note}
+    except _ImageDone:
+        pass
     except DepaiError as exc:
         status, error_msg = "error", exc.message
         yield {"type": "error", "message": exc.message, "code": exc.code, "retryable": exc.retryable}

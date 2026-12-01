@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, Globe, Loader2, Mic, MicOff, Monitor, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, FileText, Globe, Image as ImageIcon, Loader2, Mic, MicOff, Monitor, Paperclip, Square, X } from "lucide-react";
 import { api, formatBytes } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import ModelSelector from "./ModelSelector";
@@ -65,14 +65,14 @@ export default function Composer({ onSend, onStop, streaming, model, setModel, m
     <div className="w-full">
       {!agentMode && mode !== "normal" && (
         <div className="flex justify-center mb-2">
-          <span className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-semibold tracking-wider ${mode === "search" ? "bg-accent-soft text-accent" : "bg-ink text-bg"}`}>
-            {mode === "search" ? <Globe size={12} /> : <Monitor size={12} />}
-            {mode === "search" ? "SEARCH MODE ACTIVE" : "COMPUTER MODE ACTIVE"}
+          <span className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-semibold tracking-wider ${mode === "computer" ? "bg-ink text-bg" : "bg-accent-soft text-accent"}`}>
+            {mode === "search" ? <Globe size={12} /> : mode === "image" ? <ImageIcon size={12} /> : <Monitor size={12} />}
+            {mode === "search" ? "SEARCH MODE ACTIVE" : mode === "image" ? "IMAGE MODE · BUAT GAMBAR" : "COMPUTER MODE ACTIVE"}
           </span>
         </div>
       )}
       <div
-        className={`rounded-[26px] border bg-elev shadow-composer transition-colors ${agentMode ? "border-ink/50" : mode === "search" ? "border-accent/50" : mode === "computer" ? "border-ink/40" : "border-line"}`}
+        className={`rounded-[26px] border bg-elev shadow-composer transition-colors ${agentMode ? "border-ink/50" : mode === "search" || mode === "image" ? "border-accent/50" : mode === "computer" ? "border-ink/40" : "border-line"}`}
         onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files); }}>
         {files.length > 0 && (
           <div className="flex flex-wrap gap-2 px-3 pt-3">
@@ -89,7 +89,7 @@ export default function Composer({ onSend, onStop, streaming, model, setModel, m
         <textarea ref={ta} rows={1} value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); upload(e.clipboardData.files); } }}
-          placeholder={agentMode ? "Minta DEPAI Computer mengerjakan tugas (bisa sertakan link https://github.com/…)" : placeholder || (mode === "search" ? "Cari apa saja di web…" : mode === "computer" ? "Minta DEPAI mengerjakan tugas di workspace…" : "Tanya atau minta DEPAI membuat sesuatu…")}
+          placeholder={agentMode ? "Minta DEPAI Computer mengerjakan tugas (bisa sertakan link https://github.com/…)" : placeholder || (mode === "search" ? "Cari apa saja di web…" : mode === "image" ? "Deskripsikan gambar yang ingin dibuat…" : mode === "computer" ? "Minta DEPAI mengerjakan tugas di workspace…" : "Tanya atau minta DEPAI membuat sesuatu…")}
           className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-mute max-h-[220px]" aria-label="Pesan" />
         <div className="flex items-center gap-1 px-2 pb-2 pt-1">
           <input ref={input} type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
@@ -98,6 +98,9 @@ export default function Composer({ onSend, onStop, streaming, model, setModel, m
           <button className={`h-8 inline-flex items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${mode === "search" ? "bg-accent-soft text-accent" : "text-mute hover:text-ink hover:bg-panel"}`}
             aria-pressed={mode === "search"} title="Search Mode" onClick={() => setMode(mode === "search" ? "normal" : "search")}>
             <Globe size={16} /><span className="hidden sm:inline">Search</span></button>
+          <button className={`h-8 inline-flex items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${mode === "image" ? "bg-accent-soft text-accent" : "text-mute hover:text-ink hover:bg-panel"}`}
+            aria-pressed={mode === "image"} title="Buat gambar (Image Mode)" onClick={() => setMode(mode === "image" ? "normal" : "image")}>
+            <ImageIcon size={16} /><span className="hidden sm:inline">Gambar</span></button>
           <button className={`h-8 inline-flex items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${mode === "computer" ? "bg-ink text-bg" : "text-mute hover:text-ink hover:bg-panel"}`}
             aria-pressed={mode === "computer"} title="Computer Mode" onClick={() => setMode(mode === "computer" ? "normal" : "computer")}>
             <Monitor size={16} /><span className="hidden sm:inline">Computer</span></button>

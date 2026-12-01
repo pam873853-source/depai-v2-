@@ -27,6 +27,12 @@ function Links({ links }) {
   );
 }
 
+// Username & password admin disimpan di localStorage (sesuai permintaan owner) dan dikirim lewat header.
+const ADMIN_KEY = "depai-admin";
+const loadAdmin = () => { try { return JSON.parse(localStorage.getItem(ADMIN_KEY) || "null"); } catch { return null; } };
+const saveAdmin = (v) => { try { v ? localStorage.setItem(ADMIN_KEY, JSON.stringify(v)) : localStorage.removeItem(ADMIN_KEY); } catch { /* */ } };
+const adminHeaders = (c) => ({ "X-DEPAI-Admin-User": encodeURIComponent(c?.username || ""), "X-DEPAI-Admin-Pass": encodeURIComponent(c?.password || "") });
+
 const fmt = (d) => (d ? new Date(d).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "-");
 
 export default function AdminPage() {
@@ -36,8 +42,9 @@ export default function AdminPage() {
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState(null);
 
-  const load = () => api.get("/api/admin/overview").then(setData).catch((e) => { if (e.status === 401) setAdmin(false); else toast(e.message, "error"); });
-  useEffect(() => { api.get("/api/admin/me").then((r) => setAdmin(r.admin)).catch(() => setAdmin(false)); }, []);
+  const load = () => api.get("/api/admin/overview", { headers: adminHeaders(loadAdmin()) }).then(setData)
+    .catch((e) => { if (e.status === 401) { saveAdmin(null); setAdmin(false); } else toast(e.message, "error"); });
+  useEffect(() => { setAdmin(!!loadAdmin()); }, []);
   useEffect(() => { if (admin) load(); }, [admin]);
 
   if (admin === null) return <div className="h-full grid place-items-center"><Loader2 className="animate-spin text-mute" /></div>;
@@ -53,7 +60,7 @@ export default function AdminPage() {
           </div>
           <form className="card p-5 space-y-3" onSubmit={async (e) => {
             e.preventDefault(); setBusy(true);
-            try { await api.post("/api/admin/login", form); setForm({ username: "", password: "" }); setAdmin(true); toast("Login admin berhasil", "success"); }
+            try { const cred = { username: form.username.trim(), password: form.password }; await api.post("/api/admin/login", cred); saveAdmin(cred); setForm({ username: "", password: "" }); setAdmin(true); toast("Login admin berhasil", "success"); }
             catch (e2) { toast(e2.message, "error"); } finally { setBusy(false); }
           }}>
             <div><label className="label">Username</label>
@@ -80,7 +87,7 @@ export default function AdminPage() {
           </div>
           <div className="w-full sm:w-auto flex gap-2">
           <button className="btn-outline flex-1 sm:flex-none justify-center" onClick={load}><RefreshCw size={15} /> Muat ulang</button>
-          <button className="btn-ghost flex-1 sm:flex-none justify-center" onClick={async () => { await api.post("/api/admin/logout").catch(() => {}); setData(null); setAdmin(false); }}><LogOut size={15} /> Keluar</button>
+          <button className="btn-ghost flex-1 sm:flex-none justify-center" onClick={() => { saveAdmin(null); setData(null); setAdmin(false); }}><LogOut size={15} /> Keluar</button>
           </div>
         </div>
 

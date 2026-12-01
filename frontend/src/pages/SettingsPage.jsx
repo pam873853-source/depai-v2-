@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, CircleAlert, CircleDashed, KeyRound, Loader2, PlugZap, RefreshCw, Trash2 } from "lucide-react";
+import { CheckCircle2, CircleAlert, CircleDashed, KeyRound, Loader2, PlugZap, RefreshCw, Trash2, Volume2 } from "lucide-react";
 import { GithubConnectPanel } from "../components/GithubConnect";
+import { getVoices, isLikelyFemale, loadVoiceSettings, rankVoices, saveVoiceSettings, speak, ttsSupported } from "../services/tts";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import { ConfirmDialog } from "../components/Modal";
@@ -56,6 +57,41 @@ function KeyCard({ p, cfg, server, onChange }) {
       <ConfirmDialog open={del} danger title="Hapus API key?" confirmLabel="Hapus" message="Key akan dihapus permanen dari database. Fitur yang membutuhkannya tidak akan berfungsi sampai kamu menambahkan key lagi."
         onClose={() => setDel(false)} onConfirm={async () => { await api.del(`/api/settings/api-keys/${p.k}`); toast("API key dihapus"); onChange(); }} />
     </div>
+  );
+}
+
+function VoiceSettings() {
+  const { toast } = useApp();
+  const [cfg, setCfg] = useState(loadVoiceSettings);
+  const [voices, setVoices] = useState([]);
+  useEffect(() => { getVoices().then((v) => setVoices(rankVoices(v, "id"))); }, []);
+  const set = (patch) => setCfg(saveVoiceSettings(patch));
+  if (!ttsSupported()) return null;
+  const female = voices.filter(isLikelyFemale);
+  const others = voices.filter((v) => !isLikelyFemale(v));
+  return (
+    <section className="card p-5 space-y-4">
+      <div>
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-mute">Suara pembacaan</h2>
+        <p className="text-sm text-mute mt-1">DEPAI bisa membacakan jawaban dengan suara perempuan (tombol speaker di bawah jawaban). Hanya di Chat Mode — Computer Mode tidak memakai suara.</p>
+      </div>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!cfg.autoRead} onChange={(e) => set({ autoRead: e.target.checked })} /> Bacakan jawaban otomatis</label>
+      <div>
+        <label className="label" htmlFor="voice">Suara</label>
+        <select id="voice" className="input" value={cfg.voiceURI} onChange={(e) => set({ voiceURI: e.target.value })}>
+          <option value="">Otomatis (suara perempuan terbaik)</option>
+          {female.length > 0 && <optgroup label="Suara perempuan">{female.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}</optgroup>}
+          {others.length > 0 && <optgroup label="Suara lain">{others.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}</optgroup>}
+        </select>
+        <p className="text-xs text-mute mt-1">Daftar suara berasal dari perangkat/browser kamu. Bila tidak ada suara perempuan, nada suara dinaikkan otomatis.</p>
+      </div>
+      <div>
+        <label className="label" htmlFor="rate">Kecepatan: {Number(cfg.rate).toFixed(1)}×</label>
+        <input id="rate" type="range" min="0.6" max="1.6" step="0.1" value={cfg.rate} onChange={(e) => set({ rate: Number(e.target.value) })} className="w-full accent-accent" />
+      </div>
+      <button type="button" className="btn-outline" onClick={() => speak("Halo! Saya DEPAI, asisten AI kamu. Ini contoh suara pembacaan saya.", "test").catch((e) => toast(e.message, "error"))}>
+        <Volume2 size={15} /> Tes suara</button>
+    </section>
   );
 }
 
@@ -166,6 +202,7 @@ export default function SettingsPage() {
           <button className="btn-primary" disabled={saving} onClick={save}>{saving && <Loader2 size={14} className="animate-spin" />} Simpan pengaturan</button>
         </section>
 
+        <VoiceSettings />
         <ComputerModeSettings />
 
         <section className="card p-5">

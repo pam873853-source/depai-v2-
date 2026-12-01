@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, CircleSlash, Copy, Download, ExternalLink, FileText, Globe, Loader2,
-  Pencil, RefreshCw, RotateCcw, ShieldAlert, Terminal, Wrench, X } from "lucide-react";
+  Pencil, RefreshCw, RotateCcw, ShieldAlert, Square, Terminal, Volume2, Wrench, X } from "lucide-react";
 import Markdown, { copyText } from "./Markdown";
 import { Logo } from "./Logo";
 import { api, formatBytes } from "../services/api";
+import { speak, speakingId, stopSpeaking, ttsSupported } from "../services/tts";
 
 const STATUS = {
   running: { icon: <Loader2 size={13} className="animate-spin text-accent" />, label: "berjalan" },
@@ -111,6 +112,18 @@ export function Attachments({ items, align = "end" }) {
   );
 }
 
+function SpeakButton({ m }) {
+  const [on, setOn] = useState(speakingId() === m.id);
+  useEffect(() => { const h = (e) => setOn(e.detail === m.id); window.addEventListener("depai:tts", h); return () => window.removeEventListener("depai:tts", h); }, [m.id]);
+  if (!ttsSupported()) return null;
+  return (
+    <button className={`icon-btn h-7 w-7 ${on ? "text-accent" : ""}`} aria-label={on ? "Hentikan suara" : "Bacakan jawaban"} title={on ? "Hentikan suara" : "Bacakan (suara)"}
+      onClick={() => (on ? stopSpeaking() : speak(m.content, m.id).catch(() => {}))}>
+      {on ? <Square size={13} fill="currentColor" /> : <Volume2 size={14} />}
+    </button>
+  );
+}
+
 export default function Message({ m, isLast, streaming, onEdit, onRegenerate, onRetry, onApprovalResolved }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.content);
@@ -183,6 +196,7 @@ export default function Message({ m, isLast, streaming, onEdit, onRegenerate, on
           <div className="flex gap-0.5 mt-2 opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity">
             {m.content && <button className="icon-btn h-7 w-7" aria-label="Copy jawaban" onClick={async () => { await copyText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>
               {copied ? <Check size={14} /> : <Copy size={14} />}</button>}
+            {m.content && m.mode !== "computer" && <SpeakButton m={m} />}
             {isLast && onRegenerate && <button className="icon-btn h-7 w-7" aria-label="Regenerate" title="Regenerate" onClick={() => onRegenerate(m)}><RefreshCw size={14} /></button>}
             {(m.prompt_tokens || m.completion_tokens) ? <span className="text-[11px] text-mute self-center ml-2">{m.prompt_tokens}↑ {m.completion_tokens}↓ token</span> : null}
           </div>

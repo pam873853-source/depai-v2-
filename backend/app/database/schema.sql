@@ -407,4 +407,25 @@ INSERT INTO schema_migrations (version, description)
 VALUES ('2026.12.001', 'DEPAI AI V2 & V2.0 initial complete schema')
 ON CONFLICT (version) DO NOTHING;
 
+-- ---------------------------------------------------------------------
+-- 21. GAMBAR HASIL GENERATE (DEPAI V2 / V2.0 image generation)
+--     Disimpan di database (bukan /tmp) supaya tetap ada di Vercel serverless.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS generated_images (
+    id               UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    conversation_id  UUID         REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id       UUID         REFERENCES messages(id) ON DELETE SET NULL,
+    prompt           TEXT         NOT NULL DEFAULT '',
+    model_id         VARCHAR(200),
+    mime_type        VARCHAR(50)  NOT NULL DEFAULT 'image/png',
+    data             BYTEA        NOT NULL,
+    created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_generated_images_user ON generated_images(user_id, created_at DESC);
+
+INSERT INTO schema_migrations (version, description)
+VALUES ('2026.12.002', 'generated_images untuk image generation')
+ON CONFLICT (version) DO NOTHING;
+
 COMMIT;

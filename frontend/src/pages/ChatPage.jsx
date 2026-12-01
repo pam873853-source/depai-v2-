@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Bot, Bug, Code2, FileArchive, Globe, LayoutTemplate, Loader2 } from "lucide-react";
+import { Bot, Bug, FileArchive, Globe, ImagePlus, LayoutTemplate, Loader2 } from "lucide-react";
 import Composer from "../components/Composer";
 import Message from "../components/Message";
 import { AgentRun, ModeToggle } from "../components/ComputerMode";
 import { api, streamAgent, streamChat } from "../services/api";
 import { getChatMode, loadAgentSettings, setChatModeStored } from "../services/agentSettings";
 import { GithubAccessModal, fetchGithubStatus } from "../components/GithubConnect";
+import { loadVoiceSettings, speak, stopSpeaking } from "../services/tts";
 import { useApp } from "../hooks/useApp";
 
 const GREETING = {
@@ -20,7 +21,7 @@ const SUGGESTIONS = [
   { icon: Bug, title: "Fix My Code", text: "Tolong periksa dan perbaiki bug pada kode berikut, jelaskan penyebabnya:\n\n```\n\n```" },
   { icon: FileArchive, title: "Analyze ZIP Project", text: "Analisis project ZIP yang saya lampirkan: jelaskan struktur, teknologi, potensi bug, dan saran perbaikan.", pickFile: true, mode: "computer" },
   { icon: Globe, title: "Search The Web", text: "Apa berita teknologi AI terbaru minggu ini?", mode: "search" },
-  { icon: Code2, title: "Create REST API", text: "Buatkan REST API CRUD sederhana untuk manajemen produk menggunakan Node.js Express dan PostgreSQL, beserta validasi input." },
+  { icon: ImagePlus, title: "Generate Image", text: "Buatkan gambar kucing astronot lucu melayang di luar angkasa, gaya ilustrasi 3D, warna cerah.", mode: "image" },
   { icon: Bot, title: "Build Telegram Bot", text: "Buatkan bot Telegram dengan Python (python-telegram-bot) yang bisa membalas perintah /start, /help, dan menyimpan catatan pengguna." },
 ];
 
@@ -161,7 +162,11 @@ export default function ChatPage() {
           patchAsst((m) => ({ ...m, status: "error", error_message: ev.message }));
           break;
         case "done":
-          patchAsst((m) => ({ ...m, status: m.status === "error" ? "error" : ev.status, prompt_tokens: ev.usage?.prompt_tokens, completion_tokens: ev.usage?.completion_tokens }));
+          patchAsst((m) => {
+            // suara pembacaan otomatis (opsional, Settings → Suara) — tidak untuk Computer Mode
+            if (ev.status === "complete" && m.content && m.mode !== "computer" && payload.mode !== "computer" && loadVoiceSettings().autoRead) speak(m.content, ev.assistant_message_id || m.id).catch(() => {});
+            return { ...m, status: m.status === "error" ? "error" : ev.status, prompt_tokens: ev.usage?.prompt_tokens, completion_tokens: ev.usage?.completion_tokens };
+          });
           break;
         default:
       }
@@ -208,6 +213,7 @@ export default function ChatPage() {
   };
 
   const send = (text, files) => {
+    stopSpeaking();
     if (chatMode === "computer") { startAgent(text); return; }
     const userMsg = { id: tid(), role: "user", content: text, attachments: files.map((f) => ({ file_id: f.id, name: f.original_name, category: f.category, size: f.size_bytes })) };
     run({ conversation_id: convId, message: text, model, mode, project_id: projectId || conv?.project_id || null, attachments: files.map((f) => ({ file_id: f.id })) }, { userMsg });

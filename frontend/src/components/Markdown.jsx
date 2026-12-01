@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy, Download } from "lucide-react";
+import { api } from "../services/api";
 
 const EXT = { javascript: "js", js: "js", typescript: "ts", ts: "ts", jsx: "jsx", tsx: "tsx", python: "py", py: "py", html: "html", css: "css",
   json: "json", bash: "sh", sh: "sh", shell: "sh", sql: "sql", php: "php", java: "java", go: "go", rust: "rs", yaml: "yml", yml: "yml",
@@ -50,6 +51,26 @@ function CodeBlock({ children, className }) {
   );
 }
 
+function GeneratedImage({ src, alt }) {
+  const [err, setErr] = useState(false);
+  const url = src?.startsWith("/api/") ? api.url(src) : src;
+  const own = src?.startsWith("/api/images/");
+  if (err) return <span className="block my-3 rounded-xl border border-line px-3 py-6 text-center text-sm text-mute">Gambar tidak dapat dimuat.</span>;
+  return (
+    <span className="block my-3 max-w-md">
+      <a href={url} target="_blank" rel="noopener noreferrer" className="block">
+        <img src={url} alt={alt || "Gambar"} loading="lazy" onError={() => setErr(true)}
+          className="w-full h-auto rounded-xl border border-line bg-panel" />
+      </a>
+      {own && (
+        <span className="flex gap-2 mt-2">
+          <a href={`${url}?download=true`} className="btn-outline h-8 text-xs !no-underline !text-ink"><Download size={13} /> Download</a>
+        </span>
+      )}
+    </span>
+  );
+}
+
 const components = {
   pre: ({ children }) => <>{children}</>,
   code: ({ inline, className, children, node, ...rest }) => {
@@ -58,6 +79,7 @@ const components = {
     return <code className="px-1.5 py-0.5 rounded-md bg-panel text-[0.88em] font-mono" {...rest}>{children}</code>;
   },
   a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">{children}</a>,
+  img: ({ src, alt }) => <GeneratedImage src={src} alt={alt} />,
   table: ({ children }) => <div className="overflow-x-auto my-3"><table>{children}</table></div>,
 };
 
