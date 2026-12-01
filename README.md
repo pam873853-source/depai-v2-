@@ -199,3 +199,17 @@ Satu API key OpenRouter **tidak** berarti semua model gratis: harga per model di
 - Input suara bergantung Web Speech API (Chrome/Edge/Safari); di Firefox tombol mikrofon disembunyikan.
 - Belum ada frontend unit test (hanya smoke test Playwright); belum ada sistem pembayaran — tabel `subscriptions` disiapkan tetapi semua user memakai plan `free` tanpa pembatasan di sisi DEPAI (limit nyata mengikuti akun OpenRouter).
 - Bundle frontend ±730 KB (editor CodeMirror dimuat terpisah hanya saat membuka project).
+
+## Deploy ke Vercel
+
+File yang dipakai: `vercel.json`, `api/index.py` (entrypoint FastAPI), `requirements.txt` (root), `.vercelignore`.
+
+1. Import repositori di Vercel (Framework Preset: **Other**; Root Directory: root repo).
+2. Isi Environment Variables: `DATABASE_URL` (Neon, gunakan connection string *pooled*), `ENCRYPTION_KEY`, `CORS_ORIGINS` (domain Vercel Anda), `OPENROUTER_APP_URL`.
+3. Jalankan `backend/app/database/schema.sql` sekali di Neon SQL Editor (lebih andal daripada auto-migrate saat cold start).
+4. Deploy. Frontend disajikan dari CDN Vercel, `/api/*` diteruskan ke fungsi Python.
+
+Keterbatasan jujur di Vercel (belum diuji di Vercel sungguhan):
+- Filesystem hanya `/tmp` dan bersifat sementara: file upload, ZIP project, dan file hasil edit **tidak permanen**. Untuk penyimpanan permanen gunakan Render/Docker (disk `/data`) atau tambahkan object storage.
+- Computer Mode / eksekusi perintah tidak cocok di serverless (tanpa Docker, batas waktu `maxDuration` 60 detik).
+- Streaming respons panjang bisa terpotong oleh batas durasi fungsi.
