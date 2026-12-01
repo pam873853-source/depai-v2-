@@ -46,11 +46,11 @@ DEPAI AI adalah aplikasi AI full-stack: chat multi-model lewat **satu API key Op
 
 ```
 DEPAI/
-├── schema.sql                 ← SATU file schema lengkap (17 tabel, index, trigger, view) — idempotent
 ├── backend/                   ← FastAPI (Python 3.11+)
 │   ├── app/main.py            ← app, CSRF header check, error handler, serve frontend/dist
 │   ├── app/core/              ← config (.env), error types, logging
-│   ├── app/database/          ← psycopg async pool, migrasi (menjalankan ../schema.sql)
+│   ├── app/database/          ← db.py (psycopg async pool), migrate.py, dan
+│   │   └── schema.sql         ← SATU file schema lengkap (17 tabel, index, trigger, view) — idempotent
 │   ├── app/security/          ← crypto (Fernet), bcrypt, session auth, safe path, SSRF guard,
 │   │                             safe archive extract, command policy (allow / approve / block)
 │   ├── app/services/          ← openrouter, models, search, context, files, workspace, sandbox
@@ -88,7 +88,8 @@ cp .env.example .env
 python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"
 
 # 2. Database (pilih salah satu)
-psql "$DATABASE_URL" -f schema.sql      # manual
+psql "$DATABASE_URL" -f backend/app/database/schema.sql   # manual
+#   atau: cd backend && python -m app.database.migrate
 #   atau biarkan AUTO_MIGRATE=true (default) — backend menjalankan schema.sql saat start
 
 # 3. Backend
@@ -109,8 +110,8 @@ Buka `http://localhost:5173`, daftar akun, lalu **Settings → OpenRouter API Ke
 
 1. Buat project di [neon.tech](https://neon.tech) → salin **connection string** (pooled) dari dashboard.
 2. Pastikan diakhiri `?sslmode=require`.
-3. Jalankan `psql "postgresql://...neon.tech/neondb?sslmode=require" -f schema.sql` atau tempel isi `schema.sql` ke **SQL Editor** Neon lalu Run.
-4. `schema.sql` aman dijalankan berulang (`IF NOT EXISTS`, `CREATE OR REPLACE`, `DROP TRIGGER IF EXISTS`).
+3. Jalankan `psql "postgresql://...neon.tech/neondb?sslmode=require" -f backend/app/database/schema.sql` atau tempel isi file tersebut ke **SQL Editor** Neon lalu Run.
+4. `backend/app/database/schema.sql` aman dijalankan berulang (`IF NOT EXISTS`, `CREATE OR REPLACE`, `DROP TRIGGER IF EXISTS`).
 
 Tabel: `schema_migrations`, `users`, `sessions`, `login_attempts`, `user_settings`, `api_configurations`, `model_preferences`, `projects`, `conversations`, `messages`, `uploaded_files`, `project_files`, `tool_executions`, `file_changes`, `usage_logs`, `subscriptions`, `audit_logs` + view `v_usage_daily`. Ekstensi: `pgcrypto`, `citext` (keduanya tersedia di Neon).
 

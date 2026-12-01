@@ -15,7 +15,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY backend/requirements.txt backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
-COPY schema.sql ./schema.sql
 COPY backend/ ./backend/
 COPY --from=web /web/dist ./frontend/dist
 RUN useradd -m -u 1001 depai && mkdir -p /data && chown -R depai /data

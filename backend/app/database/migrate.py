@@ -11,7 +11,7 @@ import psycopg
 
 from app.core.config import settings
 
-SCHEMA_PATH = Path(__file__).resolve().parents[3] / "schema.sql"
+SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"  # backend/app/database/schema.sql
 
 
 async def run_migrations(dsn: str | None = None) -> None:
