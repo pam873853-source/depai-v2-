@@ -190,6 +190,7 @@ Satu API key OpenRouter **tidak** berarti semua model gratis: harga per model di
 **Belum diuji / keterbatasan**
 
 - **Belum ada uji chat dengan API key OpenRouter asli** (tidak tersedia saat pengembangan). Alur chat, tool calling, dan search diuji dengan server tiruan yang meniru format OpenRouter. Setelah memasukkan key asli, uji dulu dengan *Test Connection* dan satu pesan pendek.
+- `Dockerfile` / `docker-compose.yml` / `render.yaml` belum di-build di lingkungan pengembangan (Docker tidak tersedia); periksa saat deploy pertama.
 - Belum diuji langsung terhadap Neon (diuji di PostgreSQL 16 lokal; schema hanya memakai fitur standar + `pgcrypto`/`citext` yang didukung Neon).
 - `SANDBOX_BACKEND=local` membatasi waktu, memori, jumlah proses, dan direktori kerja, tetapi **bukan isolasi penuh**. Untuk server publik multi-user, gunakan `SANDBOX_BACKEND=docker`.
 - Ekstraksi RAR butuh binary `unrar` atau `bsdtar` di server (sudah ada di Dockerfile via `libarchive-tools`/`unar`).
