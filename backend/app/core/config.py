@@ -5,6 +5,14 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+try:  # muat .env (backend/.env lalu root .env) bila ada; env var asli tetap prioritas
+    from dotenv import load_dotenv
+    _here = Path(__file__).resolve().parents[2]
+    load_dotenv(_here / ".env", override=False)
+    load_dotenv(_here.parent / ".env", override=False)
+except ImportError:  # pragma: no cover
+    pass
+
 
 def _bool(name: str, default: bool) -> bool:
     v = os.getenv(name)

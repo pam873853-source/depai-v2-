@@ -1,0 +1,250 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { motion } from "framer-motion";
+import { Bot, Bug, Code2, FileArchive, Globe, LayoutTemplate, Loader2 } from "lucide-react";
+import Composer from "../components/Composer";
+import Message from "../components/Message";
+import { api, streamChat } from "../services/api";
+import { useApp } from "../hooks/useApp";
+
+const GREETING = {
+  id: "Halo! Saya DEPAI.\n\nAsisten AI pribadi yang siap membantu kamu membuat, mengembangkan, menganalisis, dan menyelesaikan berbagai pekerjaan digital.\n\nMau kita buat sesuatu hari ini?",
+  en: "Hello! I'm DEPAI.\n\nYour personal AI assistant, ready to help you think, build, code, explore, and create.\n\nWhat would you like to accomplish today?",
+};
+
+const SUGGESTIONS = [
+  { icon: LayoutTemplate, title: "Build a Website", text: "Buatkan website landing page responsif untuk bisnis kopi lokal di Bali, lengkap dengan HTML, CSS, dan JavaScript." },
+  { icon: Bug, title: "Fix My Code", text: "Tolong periksa dan perbaiki bug pada kode berikut, jelaskan penyebabnya:\n\n```\n\n```" },
+  { icon: FileArchive, title: "Analyze ZIP Project", text: "Analisis project ZIP yang saya lampirkan: jelaskan struktur, teknologi, potensi bug, dan saran perbaikan.", pickFile: true, mode: "computer" },
+  { icon: Globe, title: "Search The Web", text: "Apa berita teknologi AI terbaru minggu ini?", mode: "search" },
+  { icon: Code2, title: "Create REST API", text: "Buatkan REST API CRUD sederhana untuk manajemen produk menggunakan Node.js Express dan PostgreSQL, beserta validasi input." },
+  { icon: Bot, title: "Build Telegram Bot", text: "Buatkan bot Telegram dengan Python (python-telegram-bot) yang bisa membalas perintah /start, /help, dan menyimpan catatan pengguna." },
+];
+
+let tmpId = 0;
+const tid = () => `tmp-${++tmpId}`;
+
+export default function ChatPage() {
+  const { id: routeId } = useParams();
+  const [sp] = useSearchParams();
+  const projectId = sp.get("project") || null;
+  const { chatKey } = useOutletContext() || {};
+  const nav = useNavigate();
+  const { toast, refreshConversations } = useApp();
+  const [messages, setMessages] = useState([]);
+  const [convId, setConvId] = useState(routeId || null);
+  const [conv, setConv] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [streaming, setStreaming] = useState(false);
+  const [model, setModel] = useState(window.__depaiNextModel || "depai-v2");
+  const [mode, setMode] = useState("normal");
+  const [seed, setSeed] = useState(null);
+  const abortRef = useRef(null);
+  const asstIdRef = useRef(null);
+  const skipLoad = useRef(null);
+  const scroller = useRef(null);
+  const stick = useRef(true);
+  const [lang, setLang] = useState("id");
+
+  // model default dari settings
+  useEffect(() => {
+    const forced = window.__depaiNextModel;
+    window.__depaiNextModel = null;
+    if (forced) setModel(forced);
+    api.get("/api/settings").then((d) => {
+      if (d.settings?.language) setLang(d.settings.language);
+      if (!forced && !routeId && d.settings?.default_model) setModel(d.settings.default_model);
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatKey]);
+  useEffect(() => {
+    const h = (e) => setModel(e.detail);
+    window.addEventListener("depai:model", h);
+    return () => window.removeEventListener("depai:model", h);
+  }, []);
+
+  // muat percakapan
+  useEffect(() => {
+    if (!routeId) { abortRef.current?.abort(); setMessages([]); setConvId(null); setConv(null); setMode(projectId ? "computer" : "normal"); return; }
+    if (skipLoad.current === routeId) { skipLoad.current = null; return; }
+    let alive = true;
+    setLoading(true); setConvId(routeId);
+    api.get(`/api/conversations/${routeId}`).then((d) => {
+      if (!alive) return;
+      setConv(d.conversation);
+      setMessages(d.messages);
+      if (d.conversation.model_key) setModel(d.conversation.model_key);
+      setMode(d.conversation.mode || "normal");
+    }).catch((e) => { toast(e.message, "error"); nav("/", { replace: true }); }).finally(() => alive && setLoading(false));
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeId, chatKey, projectId]);
+
+  // autoscroll
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [messages]);
+
+  const patchAsst = (fn) => { const cur = asstIdRef.current; setMessages((ms) => ms.map((m) => (m.id === cur || m._local === cur) ? fn(m) : m)); };
+
+  const run = useCallback(async (payload, { userMsg, keepUntil } = {}) => {
+    const localA = tid();
+    asstIdRef.current = localA;
+    const placeholder = { id: localA, _local: localA, role: "assistant", content: "", status: "streaming", tool_events: [], sources: [], approvals: [], downloads: [], notices: [], mode: payload.mode, model_key: payload.model };
+    setMessages((ms) => {
+      let base = keepUntil != null ? ms.slice(0, keepUntil) : ms;
+      if (userMsg) base = [...base, userMsg];
+      return [...base, placeholder];
+    });
+    setStreaming(true);
+    stick.current = true;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    let newConv = null;
+    await streamChat(payload, (ev) => {
+      switch (ev.type) {
+        case "conversation":
+        case "start":
+          if (ev.conversation_id && !payload.conversation_id && !newConv) {
+            newConv = ev.conversation_id;
+            setConvId(newConv);
+            skipLoad.current = newConv;
+            nav(`/c/${newConv}`, { replace: true });
+            refreshConversations();
+          }
+          if (ev.type === "start") {
+            patchAsst((m) => ({ ...m, id: ev.assistant_message_id, model_name: ev.model_name, model_id: ev.model_id, mode: ev.mode }));
+            asstIdRef.current = ev.assistant_message_id;
+            if (ev.user_message_id && userMsg) setMessages((ms) => ms.map((m) => m.id === userMsg.id ? { ...m, id: ev.user_message_id } : m));
+          }
+          break;
+        case "mode":
+          if (ev.reason) patchAsst((m) => ({ ...m, notices: [...m.notices, ev.reason] }));
+          break;
+        case "token":
+          patchAsst((m) => ({ ...m, content: m.content + ev.content }));
+          break;
+        case "reasoning":
+          patchAsst((m) => ({ ...m, phase: "Menalar…" }));
+          break;
+        case "tool_start":
+          patchAsst((m) => ({ ...m, tool_events: [...m.tool_events, ev] }));
+          break;
+        case "tool_end":
+          patchAsst((m) => ({ ...m, tool_events: m.tool_events.some((t) => t.id === ev.id) ? m.tool_events.map((t) => t.id === ev.id ? ev : t) : [...m.tool_events, ev] }));
+          break;
+        case "sources":
+          patchAsst((m) => ({ ...m, sources: ev.items }));
+          break;
+        case "approval_required":
+          patchAsst((m) => ({ ...m, approvals: [...m.approvals, ev] }));
+          break;
+        case "download":
+          patchAsst((m) => ({ ...m, downloads: [...m.downloads, ev] }));
+          break;
+        case "file_change":
+          patchAsst((m) => ({ ...m, notices: [...m.notices, `Perubahan file: ${ev.path} (${ev.status})`] }));
+          break;
+        case "notice":
+          patchAsst((m) => ({ ...m, notices: [...m.notices, ev.message] }));
+          break;
+        case "error":
+          patchAsst((m) => ({ ...m, status: "error", error_message: ev.message }));
+          break;
+        case "done":
+          patchAsst((m) => ({ ...m, status: m.status === "error" ? "error" : ev.status, prompt_tokens: ev.usage?.prompt_tokens, completion_tokens: ev.usage?.completion_tokens }));
+          break;
+        default:
+      }
+    }, ctrl.signal);
+    if (ctrl.signal.aborted) patchAsst((m) => ({ ...m, status: m.status === "streaming" ? "stopped" : m.status }));
+    setStreaming(false);
+    abortRef.current = null;
+    refreshConversations();
+  }, [nav, refreshConversations]);
+
+  const send = (text, files) => {
+    const userMsg = { id: tid(), role: "user", content: text, attachments: files.map((f) => ({ file_id: f.id, name: f.original_name, category: f.category, size: f.size_bytes })) };
+    run({ conversation_id: convId, message: text, model, mode, project_id: projectId || conv?.project_id || null, attachments: files.map((f) => ({ file_id: f.id })) }, { userMsg });
+  };
+
+  const stop = async () => {
+    const id = asstIdRef.current;
+    if (id && !String(id).startsWith("tmp-")) api.post(`/api/chat/stop/${id}`).catch(() => {});
+    setTimeout(() => abortRef.current?.abort(), 400);
+  };
+
+  const regenerate = () => {
+    const idx = messages.length - 1;
+    run({ conversation_id: convId, model, mode, regenerate: true }, { keepUntil: idx });
+  };
+  const edit = (m, text) => {
+    const idx = messages.findIndex((x) => x.id === m.id);
+    if (String(m.id).startsWith("tmp-")) { toast("Tunggu sampai pesan tersimpan", "error"); return; }
+    run({ conversation_id: convId, model, mode, message: text, edit_message_id: m.id }, { keepUntil: idx, userMsg: { ...m, content: text } });
+  };
+  const onApprovalResolved = (ap, res) => {
+    if (res.status === "rejected") {
+      send(`Saya MENOLAK menjalankan ${ap.tool}${ap.args?.command ? `: \`${ap.args.command}\`` : ""}. Jangan jalankan itu; cari alternatif yang aman.`, []);
+    } else {
+      send(`Saya menyetujui ${ap.tool}${ap.args?.command ? ` \`${ap.args.command}\`` : ""}. Tool sudah dijalankan oleh sistem dengan status "${res.status}". Output:\n\n\`\`\`\n${(res.output || "").slice(0, 6000)}\n\`\`\`\n\nLanjutkan tugas berdasarkan hasil ini.`, []);
+    }
+  };
+
+  const empty = !loading && messages.length === 0;
+  const composer = (
+    <Composer onSend={send} onStop={stop} streaming={streaming} model={model} setModel={setModel} mode={mode} setMode={setMode}
+      conversationId={convId} projectId={projectId} autoFocus seed={seed} />
+  );
+
+  if (empty) {
+    const greet = GREETING[lang] || GREETING.id;
+    const [h, ...rest] = greet.split("\n\n");
+    return (
+      <div className="h-full overflow-y-auto">
+        <div className="min-h-full flex flex-col items-center justify-center px-4 pb-10 pt-4">
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }} className="w-full max-w-[720px]">
+            <p className="text-xs uppercase tracking-[0.2em] text-mute text-center mb-3">Your Intelligence. Your Creation. Your DEPAI.</p>
+            <h1 className="text-center text-3xl sm:text-[40px] font-semibold tracking-tight leading-tight">Hello, I'm DEPAI.</h1>
+            <p className="text-center text-mute mt-2 mb-6 text-[15px]">Your intelligent AI assistant. Ready to create something extraordinary?</p>
+            <div className="card px-5 py-4 mb-6 text-[15px] leading-relaxed">
+              <p className="font-medium">{h}</p>
+              {rest.map((t, i) => <p key={i} className="text-mute mt-2">{t}</p>)}
+            </div>
+            {projectId && <p className="text-xs text-center text-mute mb-2">Chat ini terhubung ke project workspace.</p>}
+            {composer}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-5">
+              {SUGGESTIONS.map((s) => (
+                <button key={s.title} onClick={() => { if (s.mode) setMode(s.mode); setSeed({ text: s.text, pickFile: s.pickFile, n: Date.now() }); }}
+                  className="flex items-center gap-2.5 rounded-xl border border-line bg-elev px-3 py-2.5 text-left text-sm hover:bg-panel transition-colors">
+                  <s.icon size={16} className="text-accent shrink-0" /><span className="truncate">{s.title}</span>
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex flex-col">
+      <div ref={scroller} className="flex-1 overflow-y-auto" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+        <div className="max-w-[760px] mx-auto px-4 py-4 space-y-6">
+          {loading && <div className="flex justify-center py-10 text-mute"><Loader2 className="animate-spin" /></div>}
+          {conv?.summary && <p className="text-xs text-mute text-center">Bagian awal percakapan ini sudah diringkas otomatis untuk menghemat konteks.</p>}
+          {messages.map((m, i) => (
+            <Message key={m._local || m.id} m={m} isLast={i === messages.length - 1} streaming={streaming}
+              onEdit={edit} onRegenerate={regenerate} onRetry={regenerate} onApprovalResolved={onApprovalResolved} />
+          ))}
+        </div>
+      </div>
+      <div className="shrink-0 px-3 sm:px-4 pb-3 pt-1 safe-bottom">
+        <div className="max-w-[760px] mx-auto">{composer}
+          <p className="text-[11px] text-center text-mute mt-2">DEPAI bisa keliru. Periksa kembali informasi penting.</p>
+        </div>
+      </div>
+    </div>
+  );
+}

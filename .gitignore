@@ -5,8 +5,6 @@ __pycache__/
 .env
 .env.dev
 data/
-uploads/*
-!uploads/.gitkeep
 sandbox/*
 !sandbox/.gitkeep
 !sandbox/Dockerfile

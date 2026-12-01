@@ -1,0 +1,14 @@
+# Jalankan lokal: cp .env.example .env  → isi DATABASE_URL (Neon) & ENCRYPTION_KEY → docker compose up --build
+services:
+  depai:
+    build: .
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    ports:
+      - "8000:8000"
+    volumes:
+      - depai-data:/data
+    restart: unless-stopped
+volumes:
+  depai-data:
