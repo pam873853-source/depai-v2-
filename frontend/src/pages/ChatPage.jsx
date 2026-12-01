@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { Bot, Bug, FileArchive, Globe, ImagePlus, LayoutTemplate, Loader2 } from "lucide-react";
 import Composer from "../components/Composer";
 import Message from "../components/Message";
+import { Logo } from "../components/Logo";
 import { AgentRun, ModeToggle } from "../components/ComputerMode";
 import { api, streamAgent, streamChat } from "../services/api";
 import { getChatMode, loadAgentSettings, setChatModeStored } from "../services/agentSettings";
@@ -262,6 +263,7 @@ export default function ChatPage() {
       <div className="h-full overflow-y-auto">
         <div className="min-h-full flex flex-col items-center justify-center px-4 pb-10 pt-4">
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }} className="w-full max-w-[720px]">
+            <div className="flex justify-center mb-4"><Logo className="h-20 w-20 sm:h-24 sm:w-24" /></div>
             <p className="text-xs uppercase tracking-[0.2em] text-mute text-center mb-3">Your Intelligence. Your Creation. Your DEPAI.</p>
             <h1 className="text-center text-3xl sm:text-[40px] font-semibold tracking-tight leading-tight">Hello, I'm DEPAI.</h1>
             <p className="text-center text-mute mt-2 mb-6 text-[15px]">Your intelligent AI assistant. Ready to create something extraordinary?</p>

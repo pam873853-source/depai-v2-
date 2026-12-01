@@ -30,7 +30,7 @@ export default function AuthPage({ mode }) {
     <div className="min-h-full flex flex-col items-center justify-center px-4 py-10">
       <div className="w-full max-w-[380px]">
         <div className="flex flex-col items-center text-center mb-8">
-          <Logo className="h-11 w-11" />
+          <Logo className="h-20 w-20" />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight">{isLogin ? "Masuk ke DEPAI" : "Buat akun DEPAI"}</h1>
           <p className="text-sm text-mute mt-1.5">Your Intelligence. Your Creation. Your DEPAI.</p>
         </div>

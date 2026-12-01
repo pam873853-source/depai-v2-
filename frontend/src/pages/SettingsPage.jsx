@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, CircleAlert, CircleDashed, KeyRound, Loader2, PlugZap, RefreshCw, Trash2, Volume2 } from "lucide-react";
 import { GithubConnectPanel } from "../components/GithubConnect";
-import { getVoices, isLikelyFemale, loadVoiceSettings, rankVoices, saveVoiceSettings, speak, ttsSupported } from "../services/tts";
+import { AI_VOICES, getVoices, isLikelyFemale, loadVoiceSettings, rankVoices, saveVoiceSettings, speak, ttsSupported } from "../services/tts";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import { ConfirmDialog } from "../components/Modal";
@@ -77,7 +77,28 @@ function VoiceSettings() {
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!cfg.autoRead} onChange={(e) => set({ autoRead: e.target.checked })} /> Bacakan jawaban otomatis</label>
       <div>
-        <label className="label" htmlFor="voice">Suara</label>
+        <span className="label">Jenis suara</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {[["ai", "Suara AI natural", "Seperti suara cewek asli, ekspresif & jelas. Memakai kredit OpenRouter (sangat kecil)."],
+            ["browser", "Suara perangkat", "Gratis & offline, tapi terdengar lebih kaku."]].map(([v, t, d]) => (
+            <button key={v} type="button" onClick={() => set({ engine: v })}
+              className={`text-left rounded-xl border p-3 transition ${cfg.engine === v ? "border-accent bg-accent-soft" : "border-line hover:bg-elev"}`}>
+              <span className="block text-sm font-medium">{t}{v === "ai" && " (disarankan)"}</span>
+              <span className="block text-xs text-mute mt-0.5">{d}</span>
+            </button>))}
+        </div>
+      </div>
+      {cfg.engine !== "browser" ? (
+        <div>
+          <label className="label" htmlFor="ai-voice">Suara cewek</label>
+          <select id="ai-voice" className="input" value={cfg.aiVoice} onChange={(e) => set({ aiVoice: e.target.value })}>
+            {AI_VOICES.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+          </select>
+          <p className="text-xs text-mute mt-1">Bila suara AI gagal (mis. API key OpenRouter belum diisi / kredit habis), DEPAI otomatis memakai suara perangkat.</p>
+        </div>
+      ) : (
+      <div>
+        <label className="label" htmlFor="voice">Suara perangkat</label>
         <select id="voice" className="input" value={cfg.voiceURI} onChange={(e) => set({ voiceURI: e.target.value })}>
           <option value="">Otomatis (suara perempuan terbaik)</option>
           {female.length > 0 && <optgroup label="Suara perempuan">{female.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>)}</optgroup>}
@@ -85,11 +106,12 @@ function VoiceSettings() {
         </select>
         <p className="text-xs text-mute mt-1">Daftar suara berasal dari perangkat/browser kamu. Bila tidak ada suara perempuan, nada suara dinaikkan otomatis.</p>
       </div>
+      )}
       <div>
         <label className="label" htmlFor="rate">Kecepatan: {Number(cfg.rate).toFixed(1)}×</label>
         <input id="rate" type="range" min="0.6" max="1.6" step="0.1" value={cfg.rate} onChange={(e) => set({ rate: Number(e.target.value) })} className="w-full accent-accent" />
       </div>
-      <button type="button" className="btn-outline" onClick={() => speak("Halo! Saya DEPAI, asisten AI kamu. Ini contoh suara pembacaan saya.", "test").catch((e) => toast(e.message, "error"))}>
+      <button type="button" className="btn-outline" onClick={() => speak("Hai! Aku DEPAI, asisten AI kamu. Gimana, suaraku sekarang udah lebih enak didengar, kan? Yuk, tanya apa aja ke aku.", "test").catch((e) => toast(e.message, "error"))}>
         <Volume2 size={15} /> Tes suara</button>
     </section>
   );

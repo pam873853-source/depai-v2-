@@ -17,6 +17,12 @@ export default function AppLayout() {
   const goBack = () => (window.history.state?.idx > 0 ? nav(-1) : nav("/"));
 
   useEffect(() => { if (!isDesktop()) setOpen(false); }, [loc.pathname]);
+  useEffect(() => { // suara AI gagal → otomatis pakai suara perangkat
+    let shown = false;
+    const h = (e) => { if (!shown) { shown = true; toast(`Suara AI natural belum tersedia (${e.detail}). Sementara memakai suara perangkat.`, "error"); } };
+    window.addEventListener("depai:tts-fallback", h);
+    return () => window.removeEventListener("depai:tts-fallback", h);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // hasil OAuth GitHub (/?github=connected|error)
     const g = new URLSearchParams(loc.search).get("github");
     if (!g) return;

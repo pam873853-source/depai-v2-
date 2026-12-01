@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from app import agent as agent_mod
 
 from app.api.deps import CurrentUser
-from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api
+from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api
 from app.core.config import settings
 from app.core.errors import DepaiError
 from app.core.logging import log, setup_logging
@@ -84,7 +84,7 @@ async def unhandled(_: Request, exc: Exception):
     return JSONResponse({"error": {"code": "internal_error", "message": "Terjadi kesalahan internal. Detail tercatat di log server.", "retryable": True}}, status_code=500)
 
 
-for r in (auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api):
+for r in (auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api):
     app.include_router(r.router)
 
 
