@@ -60,6 +60,33 @@ async def security_headers(request: Request, call_next):
     return resp
 
 
+MAINTENANCE_EXEMPT = ("/api/health", "/api/maintenance", "/api/admin/", "/api/auth/")
+
+
+@app.middleware("http")
+async def maintenance_guard(request: Request, call_next):
+    """Mode maintenance: hanya owner/admin yang bisa memakai DEPAI V2."""
+    path = request.url.path
+    if path.startswith("/api/") and request.method != "OPTIONS" and not path.startswith(MAINTENANCE_EXEMPT):
+        from app.services import maintenance
+        state = await maintenance.get_state()
+        if state["enabled"] and not admin_api.is_admin_request(request):
+            return JSONResponse({"error": {"code": "maintenance", "message": state["message"], "retryable": True},
+                                 "maintenance": {"enabled": True, "message": state["message"], "started_at": state["started_at"]}},
+                                status_code=503, headers={"Retry-After": "30", "Cache-Control": "no-store"})
+    return await call_next(request)
+
+
+@app.get("/api/maintenance")
+async def maintenance_status(request: Request):
+    """Status maintenance publik (dipantau frontend secara berkala)."""
+    from app.services import maintenance
+    state = await maintenance.get_state()
+    return JSONResponse({"enabled": state["enabled"], "message": state["message"], "started_at": state["started_at"],
+                         "updated_at": state["updated_at"], "admin": admin_api.is_admin_request(request)},
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.exception_handler(DepaiError)
 async def depai_error(_: Request, exc: DepaiError):
     return JSONResponse({"error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable}}, status_code=exc.status_code)

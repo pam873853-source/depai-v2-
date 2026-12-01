@@ -10,6 +10,9 @@ import ModelsPage from "./pages/ModelsPage";
 import SettingsPage from "./pages/SettingsPage";
 import ProfilePage from "./pages/ProfilePage";
 import AdminPage from "./pages/AdminPage";
+import MaintenancePage from "./pages/MaintenancePage";
+import MaintenanceScreen from "./components/MaintenanceScreen";
+import { useMaintenance } from "./hooks/useMaintenance";
 import { Logo } from "./components/Logo";
 import Toasts from "./components/Toasts";
 
@@ -17,6 +20,9 @@ const WorkspacePage = lazy(() => import("./pages/WorkspacePage"));
 
 export default function App() {
   const { user } = useApp();
+  const m = useMaintenance();
+  // Mode maintenance: selain owner/admin, semua halaman diganti halaman maintenance
+  if (m.enabled && !m.admin) return <><MaintenanceScreen m={m} /><Toasts /></>;
   if (user === undefined) {
     return (
       <div className="h-full grid place-items-center">
@@ -44,6 +50,7 @@ export default function App() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/admin" element={<AdminPage />} />
+            <Route path="/admin/maintenance" element={<MaintenancePage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         )}

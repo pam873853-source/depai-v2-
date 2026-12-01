@@ -76,3 +76,15 @@ def stream_events(client, payload):
             if line.startswith("data: "):
                 events.append(json.loads(line[6:]))
     return events
+
+
+@pytest.fixture(autouse=True)
+def _maintenance_off(request):
+    """Selain tes maintenance: anggap maintenance nonaktif (tanpa query database)."""
+    if request.module.__name__.endswith("test_maintenance"):
+        yield
+        return
+    from app.services import maintenance
+    maintenance._cache.update(at=time.monotonic() + 1e9, state=maintenance._off())
+    yield
+    maintenance._cache.update(at=0.0, state=None)

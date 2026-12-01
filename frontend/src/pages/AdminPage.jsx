@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, Github, Globe, Loader2, LogOut, Radio, RefreshCw, ShieldCheck } from "lucide-react";
+import { ChevronRight, ExternalLink, Github, Globe, Loader2, LogOut, Radio, RefreshCw, ShieldCheck, Wrench } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import { LINKS } from "../services/links";
@@ -28,15 +29,14 @@ function Links({ links }) {
 }
 
 // Username & password admin disimpan di localStorage (sesuai permintaan owner) dan dikirim lewat header.
-const ADMIN_KEY = "depai-admin";
-const loadAdmin = () => { try { return JSON.parse(localStorage.getItem(ADMIN_KEY) || "null"); } catch { return null; } };
-const saveAdmin = (v) => { try { v ? localStorage.setItem(ADMIN_KEY, JSON.stringify(v)) : localStorage.removeItem(ADMIN_KEY); } catch { /* */ } };
-const adminHeaders = (c) => ({ "X-DEPAI-Admin-User": encodeURIComponent(c?.username || ""), "X-DEPAI-Admin-Pass": encodeURIComponent(c?.password || "") });
+import { adminHeaders, loadAdmin, saveAdmin } from "../services/adminAuth";
+import { useMaintenance } from "../hooks/useMaintenance";
 
 const fmt = (d) => (d ? new Date(d).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "-");
 
 export default function AdminPage() {
   const { toast } = useApp();
+  const mt = useMaintenance();
   const [admin, setAdmin] = useState(null); // null = cek, false = belum login
   const [form, setForm] = useState({ username: "", password: "" });
   const [busy, setBusy] = useState(false);
@@ -90,6 +90,16 @@ export default function AdminPage() {
           <button className="btn-ghost flex-1 sm:flex-none justify-center" onClick={() => { saveAdmin(null); setData(null); setAdmin(false); }}><LogOut size={15} /> Keluar</button>
           </div>
         </div>
+
+        <Link to="/admin/maintenance" className={`card p-4 flex items-center gap-3 hover:border-accent transition-colors ${mt.enabled ? "border-amber-500/60" : ""}`}>
+          <span className="h-9 w-9 shrink-0 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 grid place-items-center"><Wrench size={18} /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">Maintenance</span>
+            <span className="block text-xs text-mute">{mt.enabled ? "AKTIF — hanya kamu yang bisa mengakses DEPAI V2" : "Nonaktif — DEPAI V2 online untuk semua pengguna"}</span>
+          </span>
+          <span className={`h-2.5 w-2.5 rounded-full ${mt.enabled ? "bg-amber-500 animate-pulse" : "bg-emerald-500"}`} />
+          <ChevronRight size={16} className="text-mute" />
+        </Link>
 
         <Links links={data?.links} />
 

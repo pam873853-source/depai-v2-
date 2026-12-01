@@ -428,4 +428,17 @@ INSERT INTO schema_migrations (version, description)
 VALUES ('2026.12.002', 'generated_images untuk image generation')
 ON CONFLICT (version) DO NOTHING;
 
+-- ---------------------------------------------------------------------
+-- 22. PENGATURAN APLIKASI (mode maintenance, dll.)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS app_settings (
+    key         VARCHAR(100) PRIMARY KEY,
+    value       JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO schema_migrations (version, description)
+VALUES ('2026.12.003', 'app_settings untuk mode maintenance')
+ON CONFLICT (version) DO NOTHING;
+
 COMMIT;

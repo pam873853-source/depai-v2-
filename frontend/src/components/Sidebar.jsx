@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
-import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, ShieldCheck, Sparkles, Trash2, User, Radio, Github } from "lucide-react";
+import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, ShieldCheck, Sparkles, Trash2, User, Radio, Github, Wrench } from "lucide-react";
+import { useMaintenance } from "../hooks/useMaintenance";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import { Wordmark } from "./Logo";
@@ -26,6 +27,8 @@ function groupByDate(items) {
 
 export default function Sidebar({ onClose, onNewChat }) {
   const { user, setUser, convVersion, refreshConversations, toast } = useApp();
+  const mt = useMaintenance();
+  const isAdmin = mt.admin; // diverifikasi server (header admin valid)
   const [items, setItems] = useState([]);
   const [q, setQ] = useState("");
   const [searching, setSearching] = useState(false);
@@ -106,7 +109,13 @@ export default function Sidebar({ onClose, onNewChat }) {
       </div>
 
       <div className="border-t border-line p-2 space-y-0.5">
-        <NavLink to="/admin" className={link} onClick={onClose}><ShieldCheck size={17} /> Owner / Admin</NavLink>
+        <NavLink to="/admin" end className={link} onClick={onClose}><ShieldCheck size={17} /> Owner / Admin</NavLink>
+        {isAdmin && (
+          <NavLink to="/admin/maintenance" className={link} onClick={onClose}>
+            <Wrench size={17} className="text-amber-500" /> <span className="flex-1">Maintenance</span>
+            <span className={`h-2 w-2 rounded-full ${mt.enabled ? "bg-amber-500 animate-pulse" : "bg-emerald-500"}`} title={mt.enabled ? "Aktif" : "Nonaktif"} />
+          </NavLink>
+        )}
         <a href={LINKS.whatsapp} target="_blank" rel="noopener noreferrer" className={link({ isActive: false })} onClick={onClose}>
           <Radio size={17} className="text-[#25D366]" /> Saluran WhatsApp
         </a>

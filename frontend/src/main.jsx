@@ -4,6 +4,9 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { AppProvider } from "./hooks/useApp";
 import "./styles/index.css";
+import { installAdminFetch } from "./services/adminAuth";
+
+installAdminFetch();
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>

@@ -24,6 +24,7 @@ from app.core.config import settings
 from app.core.errors import DepaiError
 from app.database import db
 from app.security.passwords import hash_password, verify_password
+from app.services import maintenance
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -39,6 +40,11 @@ LINKS = {
 
 _FAILS: dict[str, list[float]] = {}
 _OK_CACHE: dict[tuple[str, str], float] = {}  # (user, sha256(pass)) -> expiry; hindari bcrypt tiap request
+
+
+class MaintenanceIn(BaseModel):
+    enabled: bool
+    message: str | None = Field(default=None, max_length=500)
 
 
 class LoginIn(BaseModel):
@@ -74,6 +80,21 @@ def _rate_check(ip: str) -> list[float]:
     if len(fails) >= 8:
         raise DepaiError("Terlalu banyak percobaan login admin. Coba lagi 15 menit lagi.", code="rate_limit", status_code=429)
     return fails
+
+
+def is_admin_request(request: Request) -> bool:
+    """True bila header admin valid (tanpa melempar error) — dipakai middleware maintenance."""
+    u = unquote(request.headers.get("x-depai-admin-user", ""))
+    p = unquote(request.headers.get("x-depai-admin-pass", ""))
+    if not u or not p:
+        return False
+    ip = _ip(request)
+    if len([t for t in _FAILS.get(ip, []) if time.time() - t < 900]) >= 8:
+        return False
+    if check_credentials(u, p):
+        return True
+    _FAILS[ip] = _FAILS.get(ip, []) + [time.time()]
+    return False
 
 
 def require_admin(request: Request) -> None:
@@ -138,3 +159,16 @@ async def overview(request: Request):
 async def links():
     """Link publik (base URL, saluran WhatsApp, GitHub) — dipakai sidebar."""
     return LINKS
+
+
+@router.get("/maintenance")
+async def get_maintenance(request: Request):
+    require_admin(request)
+    return await maintenance.get_state(fresh=True)
+
+
+@router.put("/maintenance")
+async def put_maintenance(body: MaintenanceIn, request: Request):
+    """Aktifkan / matikan maintenance. Langsung berlaku untuk semua pengguna (disimpan di database)."""
+    require_admin(request)
+    return await maintenance.set_state(body.enabled, body.message, ADMIN_USERNAME)

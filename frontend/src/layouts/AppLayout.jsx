@@ -4,12 +4,14 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, Moon, PanelLeftOpen, Sun, MonitorSmartphone } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import { useApp } from "../hooks/useApp";
+import { useMaintenance } from "../hooks/useMaintenance";
 
 export default function AppLayout() {
   const isDesktop = () => window.matchMedia("(min-width: 1024px)").matches;
   const [open, setOpen] = useState(isDesktop);
   const [chatKey, setChatKey] = useState(0);
   const { theme, setTheme, toast } = useApp();
+  const mt = useMaintenance();
   const loc = useLocation();
   const nav = useNavigate();
   // tombol "Kembali" di semua menu (kecuali halaman chat & workspace yang sudah punya tombol sendiri)
@@ -61,6 +63,14 @@ export default function AppLayout() {
           </div>
           <button className="icon-btn" onClick={() => setTheme(nextTheme)} aria-label={`Tema: ${theme}`} title={`Tema: ${theme}`}><ThemeIcon size={17} /></button>
         </header>
+        {mt.enabled && mt.admin && (
+          <button onClick={() => nav("/admin/maintenance")}
+            className="shrink-0 mx-2 sm:mx-3 mb-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2 text-left">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500 animate-pulse" />
+            <span className="flex-1 min-w-0">Mode maintenance AKTIF — hanya kamu (owner) yang bisa mengakses DEPAI V2.</span>
+            <span className="font-medium shrink-0">Atur</span>
+          </button>
+        )}
         <div className="flex-1 min-h-0">
           <Outlet context={{ chatKey }} />
         </div>
