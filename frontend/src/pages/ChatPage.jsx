@@ -7,6 +7,7 @@ import Message from "../components/Message";
 import { AgentRun, ModeToggle } from "../components/ComputerMode";
 import { api, streamAgent, streamChat } from "../services/api";
 import { getChatMode, loadAgentSettings, setChatModeStored } from "../services/agentSettings";
+import { GithubAccessModal, fetchGithubStatus } from "../components/GithubConnect";
 import { useApp } from "../hooks/useApp";
 
 const GREETING = {
@@ -195,8 +196,19 @@ export default function ChatPage() {
     agentAbort.current = null;
   };
 
+  // Saat diminta update project lewat link GitHub, DEPAI meminta akses ke akun GitHub pengguna dulu.
+  const [ghAsk, setGhAsk] = useState(null); // { prompt, repo, serverToken }
+  const startAgent = async (text) => {
+    const m = text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+/i);
+    if (m && !loadAgentSettings().github_token?.trim()) {
+      const st = await fetchGithubStatus();
+      if (!st.connected) { setGhAsk({ prompt: text, repo: m[0].replace(/\.git$/, ""), serverToken: !!st.server_token }); return; }
+    }
+    runAgent(text);
+  };
+
   const send = (text, files) => {
-    if (chatMode === "computer") { runAgent(text); return; }
+    if (chatMode === "computer") { startAgent(text); return; }
     const userMsg = { id: tid(), role: "user", content: text, attachments: files.map((f) => ({ file_id: f.id, name: f.original_name, category: f.category, size: f.size_bytes })) };
     run({ conversation_id: convId, message: text, model, mode, project_id: projectId || conv?.project_id || null, attachments: files.map((f) => ({ file_id: f.id })) }, { userMsg });
   };
@@ -232,6 +244,8 @@ export default function ChatPage() {
       <ModeToggle value={chatMode} onChange={setChatMode} disabled={streaming || agentBusy} />
       <Composer onSend={send} onStop={stop} streaming={streaming || agentBusy} model={model} setModel={setModel} mode={mode} setMode={setMode}
         conversationId={convId} projectId={projectId} autoFocus seed={seed} agentMode={computer} />
+      <GithubAccessModal open={!!ghAsk} repo={ghAsk?.repo} serverToken={ghAsk?.serverToken} onClose={() => setGhAsk(null)}
+        onContinue={() => { const p = ghAsk?.prompt; setGhAsk(null); if (p) runAgent(p); }} />
     </>
   );
 

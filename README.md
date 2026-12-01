@@ -175,6 +175,13 @@ cd backend && pytest tests/test_agent.py -q   # tanpa database & tanpa internet
 
 Tes mencakup validasi URL, redaksi token, perintah yang diblokir, timeout shell, path guard, loop penuh clone → write → commit → push ke remote git lokal, auto-push, batas langkah, mode GitHub API, serta endpoint `/api/agent/run` (JSON & streaming) dan `/api/agent/status`.
 
+## Owner / Admin, tombol Kembali & akses GitHub
+
+- **Owner / Admin** (`/admin`, menu sidebar): login owner terpisah (username `ADMIN_USERNAME`, password disimpan sebagai hash bcrypt `ADMIN_PASSWORD_HASH`). Sesi = cookie httpOnly terenkripsi 12 jam, login dibatasi 8 percobaan/15 menit per IP. Panel menampilkan Base URL (https://depai-v2.vercel.app), Saluran WhatsApp, GitHub developer (https://github.com/pam873853-source), statistik pengguna/percakapan/pesan/projects, pengguna terbaru, dan run Computer Mode. API: `POST /api/admin/login`, `GET /api/admin/me`, `GET /api/admin/overview`, `POST /api/admin/logout`, `GET /api/admin/links`.
+- **Sidebar**: menu Owner / Admin, Saluran WhatsApp (https://whatsapp.com/channel/0029VbEbK4dHgZWWJmXFP52o), GitHub Developer.
+- **Tombol Kembali** di header semua menu (Settings, Profil, Projects, Files, Models, Admin; Workspace punya tombol sendiri).
+- **Akses GitHub pengguna**: saat Computer Mode diminta update project lewat link GitHub dan akun belum terhubung, DEPAI menampilkan dialog "DEPAI meminta akses GitHub" — hubungkan via OAuth (`GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`) atau Personal Access Token (scope `repo`). Token divalidasi ke `api.github.com/user`, disimpan terenkripsi (`api_configurations`, provider `github`), tidak pernah dikirim balik ke browser, dan otomatis dipakai agent. API: `GET /api/github/status`, `PUT/DELETE /api/github/token`, `GET /api/github/oauth/start|callback`. Bisa juga dikelola di Settings → Computer Mode → Akun GitHub.
+
 ## Instalasi cepat
 
 Prasyarat: **Python 3.11+**, **Node.js 20+**, database **PostgreSQL 14+** (disarankan Neon). Opsional: `unrar`/`bsdtar` untuk RAR, Docker untuk sandbox terisolasi.

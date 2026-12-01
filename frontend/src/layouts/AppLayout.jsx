@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Moon, PanelLeftOpen, Sun, MonitorSmartphone } from "lucide-react";
+import { ArrowLeft, Moon, PanelLeftOpen, Sun, MonitorSmartphone } from "lucide-react";
 import Sidebar from "../components/Sidebar";
 import { useApp } from "../hooks/useApp";
 
@@ -9,10 +9,20 @@ export default function AppLayout() {
   const isDesktop = () => window.matchMedia("(min-width: 1024px)").matches;
   const [open, setOpen] = useState(isDesktop);
   const [chatKey, setChatKey] = useState(0);
-  const { theme, setTheme } = useApp();
+  const { theme, setTheme, toast } = useApp();
   const loc = useLocation();
+  const nav = useNavigate();
+  // tombol "Kembali" di semua menu (kecuali halaman chat & workspace yang sudah punya tombol sendiri)
+  const showBack = !(loc.pathname === "/" || loc.pathname.startsWith("/c/") || /^\/projects\/[^/]+/.test(loc.pathname));
+  const goBack = () => (window.history.state?.idx > 0 ? nav(-1) : nav("/"));
 
   useEffect(() => { if (!isDesktop()) setOpen(false); }, [loc.pathname]);
+  useEffect(() => { // hasil OAuth GitHub (/?github=connected|error)
+    const g = new URLSearchParams(loc.search).get("github");
+    if (!g) return;
+    toast(g === "connected" ? "Akun GitHub terhubung. DEPAI Computer kini bisa update project kamu." : "Gagal menghubungkan akun GitHub. Coba lagi atau pakai token.", g === "connected" ? "success" : "error");
+    nav(loc.pathname, { replace: true });
+  }, [loc.search]);
   const nextTheme = { light: "dark", dark: "system", system: "light" }[theme];
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : MonitorSmartphone;
 
@@ -37,6 +47,10 @@ export default function AppLayout() {
         <header className="h-12 shrink-0 flex items-center justify-between px-2 sm:px-3">
           <div className="flex items-center gap-1">
             {!open && <button className="icon-btn" onClick={() => setOpen(true)} aria-label="Buka sidebar"><PanelLeftOpen size={18} /></button>}
+            {showBack && (
+              <button className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-sm text-mute hover:text-ink hover:bg-panel transition-colors"
+                onClick={goBack} aria-label="Kembali"><ArrowLeft size={17} /> Kembali</button>
+            )}
             <div id="header-slot" className="flex items-center" />
           </div>
           <button className="icon-btn" onClick={() => setTheme(nextTheme)} aria-label={`Tema: ${theme}`} title={`Tema: ${theme}`}><ThemeIcon size={17} /></button>

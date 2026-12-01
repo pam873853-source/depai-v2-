@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
-import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, Sparkles, Trash2, User } from "lucide-react";
+import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, ShieldCheck, Sparkles, Trash2, User, Radio, Github } from "lucide-react";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import { Wordmark } from "./Logo";
 import { ConfirmDialog, PromptDialog } from "./Modal";
+import { LINKS } from "../services/links";
 
 function groupByDate(items) {
   const now = new Date();
@@ -105,6 +106,13 @@ export default function Sidebar({ onClose, onNewChat }) {
       </div>
 
       <div className="border-t border-line p-2 space-y-0.5">
+        <NavLink to="/admin" className={link} onClick={onClose}><ShieldCheck size={17} /> Owner / Admin</NavLink>
+        <a href={LINKS.whatsapp} target="_blank" rel="noopener noreferrer" className={link({ isActive: false })} onClick={onClose}>
+          <Radio size={17} className="text-[#25D366]" /> Saluran WhatsApp
+        </a>
+        <a href={LINKS.github} target="_blank" rel="noopener noreferrer" className={link({ isActive: false })} onClick={onClose}>
+          <Github size={17} /> GitHub Developer
+        </a>
         <NavLink to="/settings" className={link} onClick={onClose}><Settings size={17} /> Settings</NavLink>
         <div className="flex items-center">
           <NavLink to="/profile" className={(s) => link(s) + " flex-1 min-w-0"} onClick={onClose}>

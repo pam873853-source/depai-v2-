@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from app import agent as agent_mod
 
 from app.api.deps import CurrentUser
-from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api
+from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api
 from app.core.config import settings
 from app.core.errors import DepaiError
 from app.core.logging import log, setup_logging
@@ -84,7 +84,7 @@ async def unhandled(_: Request, exc: Exception):
     return JSONResponse({"error": {"code": "internal_error", "message": "Terjadi kesalahan internal. Detail tercatat di log server.", "retryable": True}}, status_code=500)
 
 
-for r in (auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api):
+for r in (auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api):
     app.include_router(r.router)
 
 
@@ -173,7 +173,8 @@ async def agent_run(body: AgentRunIn, request: Request, user=CurrentUser, llm_fa
         state.logs.append(line)
         queue.put_nowait({"type": "log", "line": line})
 
-    ag = agent_mod.Agent(llm=llm, github_token=body.github_token, workspace=workspace, max_steps=state.max_steps, on_log=on_log)
+    gh_token = (body.github_token or "").strip() or await github_api.get_user_github_token(user["id"])
+    ag = agent_mod.Agent(llm=llm, github_token=gh_token, workspace=workspace, max_steps=state.max_steps, on_log=on_log)
     secrets = ag._secrets()
 
     async def work() -> dict:

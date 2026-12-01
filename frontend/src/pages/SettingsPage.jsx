@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, CircleAlert, CircleDashed, KeyRound, Loader2, PlugZap, RefreshCw, Trash2 } from "lucide-react";
+import { GithubConnectPanel } from "../components/GithubConnect";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import { ConfirmDialog } from "../components/Modal";
@@ -80,9 +81,14 @@ function ComputerModeSettings() {
         <h2 className="text-sm font-semibold uppercase tracking-wider text-mute">Computer Mode / Agent Mode</h2>
         <p className="text-sm text-mute mt-1">Agent bisa membuat & mengedit file, menjalankan terminal, lalu commit + push ke repo GitHub yang sama. Token disimpan di browser ini (localStorage) dan hanya dikirim ke server DEPAI saat agent berjalan. Kosongkan untuk memakai env <span className="font-mono">GITHUB_TOKEN</span> di server.</p>
       </div>
+      <div className="rounded-xl border border-line p-4 space-y-2">
+        <p className="text-sm font-medium">Akun GitHub</p>
+        <p className="text-xs text-mute">Hubungkan akun GitHub agar DEPAI Computer bisa meng-update project kamu lewat link GitHub (disimpan terenkripsi di server).</p>
+        <GithubConnectPanel />
+      </div>
       <form className="space-y-4" onSubmit={save}>
         <div>
-          <label className="label" htmlFor="gh-token">GitHub Token</label>
+          <label className="label" htmlFor="gh-token">GitHub Token (khusus browser ini, opsional)</label>
           <input id="gh-token" type="password" autoComplete="off" className="input font-mono text-sm" value={token} onChange={(e) => setToken(e.target.value)}
             placeholder={cfg.github_token ? "Token tersimpan — isi untuk mengganti" : "ghp_… / github_pat_… (scope: repo / contents:write)"} />
           <p className="text-xs text-mute mt-1">
