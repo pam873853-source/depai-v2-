@@ -12,6 +12,7 @@ DEPAI AI adalah aplikasi AI full-stack: chat multi-model lewat **satu API key Op
 
 - [Fitur](#fitur)
 - [Arsitektur](#arsitektur)
+- [COMPUTER MODE / Agent Mode](#computer-mode--agent-mode)
 - [Instalasi cepat](#instalasi-cepat)
 - [Setup Neon PostgreSQL](#setup-neon-postgresql)
 - [Environment variables](#environment-variables)
@@ -76,6 +77,103 @@ Alur chat: browser → `POST /api/chat/stream` (SSE) → backend memuat konteks 
 Status yang ditampilkan di UI berasal dari hasil eksekusi nyata (`running`, `success`, `error`, `blocked`, `awaiting_approval`, `rejected`) — tidak ada status simulasi.
 
 `database_inspector` hanya membaca file SQLite di dalam workspace project (read-only), bukan database DEPAI.
+
+## COMPUTER MODE / Agent Mode
+
+Agent otonom yang benar-benar bekerja, bukan sekadar chat: membuat & mengedit file, menjalankan terminal, meng-clone repo GitHub, lalu **commit + push ke repo yang sama** (tidak pernah membuat repo baru). Kode: `backend/app/agent.py`, endpoint di `backend/app/main.py`, UI di `frontend/src/components/ComputerMode.jsx`.
+
+### Cara pakai (UI)
+
+1. Login, buka **Settings → Computer Mode / Agent Mode**, lalu isi:
+   - **GitHub Token**: fine-grained token dengan izin *Contents: Read and write* ke repo tujuan (atau classic token scope `repo`). Disimpan di `localStorage` browser dan tidak pernah ditampilkan lagi. Kosongkan jika server sudah punya env `GITHUB_TOKEN`.
+   - **Repo URL default**: default `https://github.com/gabriel-chiang-111/DEPAI-AI`. Dipakai jika prompt tidak berisi link GitHub.
+   - **Workspace path** (opsional): folder kerja di server, harus berada di dalam `AGENT_WORKSPACE_ROOT` (default `/tmp/workspace`).
+2. Di halaman chat, pilih toggle **[COMPUTER MODE]** di atas input.
+3. Tulis tugas, misalnya:
+   - `buatkan file test-agent.txt berisi hello depai`
+   - `update repo ini https://github.com/user/DEPAI-AI tambahin dark mode`
+4. Panel terminal menampilkan log agent secara realtime (`[TOOL] write_file frontend/src/App.jsx`, `[OK] …`, `[ERROR] …`), diikuti daftar **files changed**, ringkasan, dan tombol **Lihat di GitHub** (link ke commit).
+
+### Repo mana yang dikerjakan?
+
+1. Ada link `https://github.com/...` di prompt → agent meng-clone repo itu ke `/tmp/workspace/<nama-repo>`, mengerjakan tugas di sana, lalu `git add . → commit → push` ke repo & branch yang sama.
+2. Tidak ada link → memakai `repo_url` dari Settings.
+3. Jika `repo_url` juga kosong → memakai `workspace_path` jika diisi. Jika tidak, server meng-clone `AGENT_DEFAULT_REPO_URL` (default repo `depai-v2-` ini).
+
+Jika model lupa memanggil `git_commit_push` padahal ada perubahan, agent melakukan commit + push otomatis di akhir.
+
+### Tools agent
+
+| Tool | Fungsi |
+|---|---|
+| `list_files(path)` | daftar file (melewati `.git`, `node_modules`) |
+| `read_file(path)` / `write_file(path, content)` | baca / tulis file di workspace |
+| `run_shell(command)` | `ls`, `cat`, `npm install`, `npm run build`, `pytest`, …, dengan timeout 60 detik |
+| `git_clone(repo_url, github_token)` | clone ke `/tmp/workspace/<nama-repo>`; token diisi oleh sistem, bukan oleh LLM |
+| `git_commit_push(message)` | `git add . && git commit && git push` ke repo yang sama |
+
+Loop: prompt → LLM (OpenRouter, resolusi model DEPAI yang sama dengan chat, default `depai-v2.0`) → LLM memilih tool → tool dijalankan → hasil dikirim balik ke LLM → ulangi, maksimal 20 langkah (`AGENT_MAX_STEPS`) atau sampai model menjawab tanpa tool.
+
+### API
+
+```http
+POST /api/agent/run
+Content-Type: application/json
+X-DEPAI-Client: web
+Accept: text/event-stream        # opsional: streaming log (atau body "stream": true)
+
+{ "prompt": "buatkan file test-agent.txt berisi hello depai",
+  "repo_url": "https://github.com/user/repo",   # opsional, wajib diawali https://github.com/
+  "github_token": "…",                          # opsional, fallback env GITHUB_TOKEN
+  "mode": "computer",
+  "model": "depai-v2.0",                        # opsional
+  "workspace_path": "/tmp/workspace/x" }        # opsional
+```
+
+- **JSON** (default): `{ run_id, status, logs: [], files_changed: [], summary, commit_url, repo_url, workspace, error }`
+- **Streaming (SSE)**: event `start` → banyak `log` (`{"type":"log","line":"[TOOL] write_file …"}`) → `result` (payload sama dengan JSON) → `done`.
+- `GET /api/agent/status`: status agent user (`idle` / `running`), run yang sedang berjalan beserta log-nya, 10 run terakhir, mode git (`git` CLI atau `github_api`), dan batas langkah/timeout. `GET /api/agent/status?run_id=…` mengembalikan detail satu run.
+
+Contoh curl (setelah login, memakai cookie sesi):
+
+```bash
+curl -N -b cookies.txt -H 'X-DEPAI-Client: web' -H 'Content-Type: application/json' -H 'Accept: text/event-stream' \
+  -d '{"prompt":"buatkan file test-agent.txt berisi hello depai","mode":"computer","repo_url":"https://github.com/user/repo"}' \
+  https://depai-v2.vercel.app/api/agent/run
+```
+
+### Keamanan
+
+- `run_shell` memblokir `rm -rf /` (dan `rm -rf ~`, `*`, `.`), `sudo`/`su`, `mkfs`, `fdisk`, `format`, `shutdown`/`reboot`, `mount`, fork bomb, `dd` ke device, `/etc/passwd`, `printenv`/`env`, `git push`/`git remote set-url` manual, `gh repo create`, `cd /`, `cd ~`, `$HOME`, path absolut di luar workspace, dan `../` yang keluar dari workspace. Perintah berjalan di process group sendiri dan di-kill setelah 60 detik.
+- Proses terminal **tidak mewarisi** env server (`GITHUB_TOKEN`, `DATABASE_URL`, `OPENROUTER_API_KEY` tidak terlihat).
+- `github_token` tidak pernah masuk ke log, output tool, prompt LLM, respons API, maupun `.git/config`. Token dikirim lewat `git -c http.extraheader` sekali pakai (mode git) atau header `Authorization` (mode GitHub API), dan setiap teks diredaksi (`ghp_…`, `github_pat_…`, `x-access-token:…` → `***`).
+- `repo_url` divalidasi: wajib `https://github.com/<owner>/<repo>`.
+- Endpoint butuh login. Batasi pengguna dengan `AGENT_ALLOWED_EMAILS=a@x.com,b@y.com`, atau matikan fitur dengan `AGENT_ENABLED=false`.
+
+### Environment variables (opsional)
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `GITHUB_TOKEN` | — | token fallback jika user tidak mengisi token di Settings |
+| `AGENT_WORKSPACE_ROOT` | `/tmp/workspace` | root semua workspace agent |
+| `AGENT_DEFAULT_REPO_URL` | `https://github.com/pam873853-source/depai-v2-` | repo jika prompt & Settings tidak berisi repo |
+| `AGENT_MAX_STEPS` | `20` | batas langkah loop |
+| `AGENT_SHELL_TIMEOUT` | `60` | timeout `run_shell` (detik) |
+| `AGENT_GIT_NAME` / `AGENT_GIT_EMAIL` | `DEPAI Agent` / `agent@depai.local` | identitas commit |
+| `AGENT_ALLOWED_EMAILS` | — | daftar email yang boleh memakai agent |
+| `AGENT_ENABLED` | `true` | `false` untuk menonaktifkan |
+
+### Vercel
+
+`vercel.json` tetap memakai Vercel Services (`frontend/` Vite + `backend/` FastAPI `app.main:app`). `agent.py` berada di dalam `backend/app/`, jadi otomatis ikut dalam function dan tidak butuh `includeFiles` maupun dependency baru (hanya `httpx` + stdlib). Runtime Python Vercel biasanya **tidak punya binary `git`**, sehingga agent otomatis beralih ke **mode GitHub API**: clone lewat tarball dan push lewat Git Data API (blobs → tree → commit → update ref). Mode ini **wajib GitHub token**. Workspace berada di `/tmp` (sementara per instance). Satu run dibatasi durasi maksimal function Vercel (default 300 detik). `npm install`/`npm` mungkin tidak tersedia di runtime Python Vercel. Untuk tugas berat, jalankan backend di server/Docker sendiri.
+
+### Tes
+
+```bash
+cd backend && pytest tests/test_agent.py -q   # tanpa database & tanpa internet
+```
+
+Tes mencakup validasi URL, redaksi token, perintah yang diblokir, timeout shell, path guard, loop penuh clone → write → commit → push ke remote git lokal, auto-push, batas langkah, mode GitHub API, serta endpoint `/api/agent/run` (JSON & streaming) dan `/api/agent/status`.
 
 ## Instalasi cepat
 

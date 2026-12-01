@@ -4,7 +4,9 @@ import { motion } from "framer-motion";
 import { Bot, Bug, Code2, FileArchive, Globe, LayoutTemplate, Loader2 } from "lucide-react";
 import Composer from "../components/Composer";
 import Message from "../components/Message";
-import { api, streamChat } from "../services/api";
+import { AgentRun, ModeToggle } from "../components/ComputerMode";
+import { api, streamAgent, streamChat } from "../services/api";
+import { getChatMode, loadAgentSettings, setChatModeStored } from "../services/agentSettings";
 import { useApp } from "../hooks/useApp";
 
 const GREETING = {
@@ -38,6 +40,11 @@ export default function ChatPage() {
   const [streaming, setStreaming] = useState(false);
   const [model, setModel] = useState(window.__depaiNextModel || "depai-v2");
   const [mode, setMode] = useState("normal");
+  const [chatMode, setChatModeState] = useState(getChatMode); // "chat" | "computer"
+  const [agentRuns, setAgentRuns] = useState([]);
+  const [agentBusy, setAgentBusy] = useState(false);
+  const agentAbort = useRef(null);
+  const setChatMode = (m) => { setChatModeState(m); setChatModeStored(m); };
   const [seed, setSeed] = useState(null);
   const abortRef = useRef(null);
   const asstIdRef = useRef(null);
@@ -84,7 +91,7 @@ export default function ChatPage() {
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, agentRuns]);
 
   const patchAsst = (fn) => { const cur = asstIdRef.current; setMessages((ms) => ms.map((m) => (m.id === cur || m._local === cur) ? fn(m) : m)); };
 
@@ -164,12 +171,38 @@ export default function ChatPage() {
     refreshConversations();
   }, [nav, refreshConversations]);
 
+  // COMPUTER MODE: kirim ke /api/agent/run (bukan /api/chat) dan tampilkan log realtime.
+  const runAgent = async (prompt) => {
+    const cfg = loadAgentSettings();
+    const key = tid();
+    const patch = (fn) => setAgentRuns((rs) => rs.map((r) => (r.key === key ? fn(r) : r)));
+    setAgentRuns((rs) => [...rs, { key, prompt, status: "running", logs: [], files_changed: [], summary: "", commit_url: null, repo_url: null, error: null }]);
+    setAgentBusy(true);
+    stick.current = true;
+    const ctrl = new AbortController();
+    agentAbort.current = ctrl;
+    const body = { prompt, model };
+    if (cfg.repo_url?.trim()) body.repo_url = cfg.repo_url.trim();
+    if (cfg.github_token?.trim()) body.github_token = cfg.github_token.trim();
+    if (cfg.workspace_path?.trim()) body.workspace_path = cfg.workspace_path.trim();
+    await streamAgent(body, (ev) => {
+      if (ev.type === "log") patch((r) => ({ ...r, logs: [...r.logs, ev.line] }));
+      else if (ev.type === "result") patch((r) => ({ ...r, status: ev.status, files_changed: ev.files_changed || [], summary: ev.summary || "", commit_url: ev.commit_url, repo_url: ev.repo_url, error: ev.error }));
+      else if (ev.type === "error") patch((r) => ({ ...r, status: "error", error: ev.message }));
+    }, ctrl.signal);
+    if (ctrl.signal.aborted) patch((r) => ({ ...r, status: r.status === "running" ? "error" : r.status, error: r.error || "Tampilan log dihentikan. Agent mungkin masih berjalan di server." }));
+    setAgentBusy(false);
+    agentAbort.current = null;
+  };
+
   const send = (text, files) => {
+    if (chatMode === "computer") { runAgent(text); return; }
     const userMsg = { id: tid(), role: "user", content: text, attachments: files.map((f) => ({ file_id: f.id, name: f.original_name, category: f.category, size: f.size_bytes })) };
     run({ conversation_id: convId, message: text, model, mode, project_id: projectId || conv?.project_id || null, attachments: files.map((f) => ({ file_id: f.id })) }, { userMsg });
   };
 
   const stop = async () => {
+    if (chatMode === "computer") { agentAbort.current?.abort(); return; }
     const id = asstIdRef.current;
     if (id && !String(id).startsWith("tmp-")) api.post(`/api/chat/stop/${id}`).catch(() => {});
     setTimeout(() => abortRef.current?.abort(), 400);
@@ -192,10 +225,14 @@ export default function ChatPage() {
     }
   };
 
-  const empty = !loading && messages.length === 0;
+  const computer = chatMode === "computer";
+  const empty = computer ? agentRuns.length === 0 : !loading && messages.length === 0;
   const composer = (
-    <Composer onSend={send} onStop={stop} streaming={streaming} model={model} setModel={setModel} mode={mode} setMode={setMode}
-      conversationId={convId} projectId={projectId} autoFocus seed={seed} />
+    <>
+      <ModeToggle value={chatMode} onChange={setChatMode} disabled={streaming || agentBusy} />
+      <Composer onSend={send} onStop={stop} streaming={streaming || agentBusy} model={model} setModel={setModel} mode={mode} setMode={setMode}
+        conversationId={convId} projectId={projectId} autoFocus seed={seed} agentMode={computer} />
+    </>
   );
 
   if (empty) {
@@ -232,9 +269,9 @@ export default function ChatPage() {
     <div className="h-full flex flex-col">
       <div ref={scroller} className="flex-1 overflow-y-auto" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
         <div className="max-w-[760px] mx-auto px-4 py-4 space-y-6">
-          {loading && <div className="flex justify-center py-10 text-mute"><Loader2 className="animate-spin" /></div>}
-          {conv?.summary && <p className="text-xs text-mute text-center">Bagian awal percakapan ini sudah diringkas otomatis untuk menghemat konteks.</p>}
-          {messages.map((m, i) => (
+          {!computer && loading && <div className="flex justify-center py-10 text-mute"><Loader2 className="animate-spin" /></div>}
+          {!computer && conv?.summary && <p className="text-xs text-mute text-center">Bagian awal percakapan ini sudah diringkas otomatis untuk menghemat konteks.</p>}
+          {computer ? agentRuns.map((r) => <AgentRun key={r.key} run={r} />) : messages.map((m, i) => (
             <Message key={m._local || m.id} m={m} isLast={i === messages.length - 1} streaming={streaming}
               onEdit={edit} onRegenerate={regenerate} onRetry={regenerate} onApprovalResolved={onApprovalResolved} />
           ))}

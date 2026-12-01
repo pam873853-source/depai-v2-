@@ -4,6 +4,7 @@ import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import { ConfirmDialog } from "../components/Modal";
 import ModelSelector from "../components/ModelSelector";
+import { DEFAULT_REPO_URL, loadAgentSettings, saveAgentSettings } from "../services/agentSettings";
 
 const PROVIDERS = [
   { k: "openrouter", name: "OpenRouter API Key", desc: "Satu key untuk semua model (Claude, GPT, Gemini, DeepSeek, Qwen, Llama, Mistral, dll). Biaya & limit mengikuti akun OpenRouter kamu.", link: "https://openrouter.ai/keys", ph: "sk-or-v1-…" },
@@ -54,6 +55,55 @@ function KeyCard({ p, cfg, server, onChange }) {
       <ConfirmDialog open={del} danger title="Hapus API key?" confirmLabel="Hapus" message="Key akan dihapus permanen dari database. Fitur yang membutuhkannya tidak akan berfungsi sampai kamu menambahkan key lagi."
         onClose={() => setDel(false)} onConfirm={async () => { await api.del(`/api/settings/api-keys/${p.k}`); toast("API key dihapus"); onChange(); }} />
     </div>
+  );
+}
+
+function ComputerModeSettings() {
+  const { toast } = useApp();
+  const [cfg, setCfg] = useState(loadAgentSettings);
+  const [token, setToken] = useState("");
+  const [repo, setRepo] = useState(cfg.repo_url);
+  const [ws, setWs] = useState(cfg.workspace_path);
+  const [status, setStatus] = useState(null);
+  useEffect(() => { api.get("/api/agent/status").then(setStatus).catch(() => {}); }, []);
+  const save = (e) => {
+    e.preventDefault();
+    const r = repo.trim();
+    if (r && !r.startsWith("https://github.com/")) { toast("Repo URL harus diawali https://github.com/", "error"); return; }
+    const patch = { repo_url: r, workspace_path: ws.trim() };
+    if (token.trim()) patch.github_token = token.trim();
+    setCfg(saveAgentSettings(patch)); setToken(""); toast("Pengaturan Computer Mode disimpan", "success");
+  };
+  return (
+    <section className="card p-5 space-y-4">
+      <div>
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-mute">Computer Mode / Agent Mode</h2>
+        <p className="text-sm text-mute mt-1">Agent bisa membuat & mengedit file, menjalankan terminal, lalu commit + push ke repo GitHub yang sama. Token disimpan di browser ini (localStorage) dan hanya dikirim ke server DEPAI saat agent berjalan. Kosongkan untuk memakai env <span className="font-mono">GITHUB_TOKEN</span> di server.</p>
+      </div>
+      <form className="space-y-4" onSubmit={save}>
+        <div>
+          <label className="label" htmlFor="gh-token">GitHub Token</label>
+          <input id="gh-token" type="password" autoComplete="off" className="input font-mono text-sm" value={token} onChange={(e) => setToken(e.target.value)}
+            placeholder={cfg.github_token ? "Token tersimpan — isi untuk mengganti" : "ghp_… / github_pat_… (scope: repo / contents:write)"} />
+          <p className="text-xs text-mute mt-1">
+            {cfg.github_token ? "Token tersimpan di browser ini (tidak ditampilkan)." : status?.github_token_configured ? "Belum ada token di browser — server memakai env GITHUB_TOKEN." : "Belum ada token. Push ke GitHub butuh token."}
+            {cfg.github_token && <button type="button" className="text-danger ml-2" onClick={() => { setCfg(saveAgentSettings({ github_token: "" })); toast("Token dihapus dari browser"); }}>Hapus token</button>}
+          </p>
+        </div>
+        <div>
+          <label className="label" htmlFor="gh-repo">Repo URL default</label>
+          <input id="gh-repo" className="input font-mono text-sm" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder={DEFAULT_REPO_URL} />
+          <p className="text-xs text-mute mt-1">Dipakai bila prompt tidak berisi link GitHub. Link di prompt selalu diutamakan.</p>
+        </div>
+        <div>
+          <label className="label" htmlFor="ws-path">Workspace path (opsional)</label>
+          <input id="ws-path" className="input font-mono text-sm" value={ws} onChange={(e) => setWs(e.target.value)} placeholder={status?.workspace_root ? `${status.workspace_root}/nama-folder` : "/tmp/workspace/nama-folder"} />
+          <p className="text-xs text-mute mt-1">Folder kerja di server bila tidak memakai repo GitHub. Harus di dalam {status?.workspace_root || "/tmp/workspace"}.</p>
+        </div>
+        <button className="btn-primary">Simpan Computer Mode</button>
+      </form>
+      {status && <p className="text-xs text-mute">Server: git {status.git_mode === "git" ? "CLI" : "via GitHub API"} · maks {status.max_steps} langkah · timeout terminal {status.shell_timeout} detik · status agent: <b>{status.status}</b></p>}
+    </section>
   );
 }
 
@@ -109,6 +159,8 @@ export default function SettingsPage() {
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!s.auto_summarize} onChange={(e) => set("auto_summarize", e.target.checked)} /> Ringkas otomatis percakapan panjang</label>
           <button className="btn-primary" disabled={saving} onClick={save}>{saving && <Loader2 size={14} className="animate-spin" />} Simpan pengaturan</button>
         </section>
+
+        <ComputerModeSettings />
 
         <section className="card p-5">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-mute mb-3">Usage Information</h2>

@@ -105,3 +105,49 @@ export function formatBytes(n) {
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 ** 2).toFixed(1)} MB`;
 }
+
+/** Computer Mode: jalankan agent (POST /api/agent/run) dengan streaming log realtime (SSE). */
+export async function streamAgent(payload, onEvent, signal) {
+  let res;
+  try {
+    res = await fetch(BASE + "/api/agent/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-DEPAI-Client": "web", Accept: "text/event-stream" },
+      credentials: "include",
+      body: JSON.stringify({ ...payload, mode: "computer", stream: true }),
+      signal,
+    });
+  } catch (e) {
+    if (e.name !== "AbortError") onEvent({ type: "error", message: "Koneksi ke server terputus." });
+    return;
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    onEvent({ type: "error", message: data?.error?.message || `Gagal (${res.status})` });
+    return;
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let gotDone = false;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const raw = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        for (const line of raw.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          try { const ev = JSON.parse(line.slice(6)); if (ev.type === "done") gotDone = true; onEvent(ev); } catch { /* abaikan */ }
+        }
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") onEvent({ type: "error", message: "Streaming log agent terputus. Cek status di /api/agent/status." });
+    return;
+  }
+  if (!gotDone && !signal?.aborted) onEvent({ type: "error", message: "Koneksi terputus sebelum agent selesai." });
+}

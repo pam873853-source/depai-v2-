@@ -5,13 +5,21 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+import asyncio
+import time
+import uuid
+
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import Error as PgError
+from pydantic import BaseModel, Field
 
+from app import agent as agent_mod
+
+from app.api.deps import CurrentUser
 from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api
 from app.core.config import settings
 from app.core.errors import DepaiError
@@ -88,6 +96,156 @@ async def health():
     except Exception:
         db_ok = False
     return {"status": "ok" if db_ok else "degraded", "database": db_ok, "version": "2.0.0", "sandbox": settings.sandbox_backend}
+
+
+# ---------- COMPUTER MODE / AGENT MODE
+class AgentRunIn(BaseModel):
+    prompt: str = Field(min_length=1, max_length=50_000)
+    repo_url: str | None = Field(default=None, max_length=300)
+    github_token: str | None = Field(default=None, max_length=400)
+    mode: str = "computer"
+    model: str | None = Field(default=None, max_length=200)
+    workspace_path: str | None = Field(default=None, max_length=500)
+    max_steps: int | None = Field(default=None, ge=1, le=50)
+    stream: bool = False
+
+
+def get_agent_llm():
+    """Factory LLM untuk agent — memakai provider OpenRouter + resolusi model DEPAI yang sama dengan chat."""
+    from app.agents.runner import ensure_settings
+    from app.services import models as model_svc, openrouter
+
+    async def factory(user: dict, model_key: str | None):
+        user_settings = await ensure_settings(user["id"])
+        resolved = await model_svc.resolve(user["id"], model_key or "depai-v2.0", user_settings)
+        api_key = await openrouter.get_user_key(user["id"])
+
+        async def llm(messages: list[dict], tools: list[dict]) -> dict:
+            payload = {"model": resolved.model_id, "messages": messages, "tools": tools, "tool_choice": "auto",
+                       "temperature": min(resolved.temperature, 0.4), "max_tokens": model_svc.clamp_output_tokens(resolved)}
+            data = await openrouter.chat(api_key, payload)
+            choices = data.get("choices") or []
+            if not choices:
+                raise DepaiError("Model tidak mengembalikan jawaban.", code="empty_response", status_code=502)
+            return choices[0].get("message") or {}
+        return llm
+    return factory
+
+
+def _agent_allowed(user: dict) -> None:
+    allowed = [e.strip().lower() for e in os.getenv("AGENT_ALLOWED_EMAILS", "").split(",") if e.strip()]
+    if allowed and (user.get("email") or "").lower() not in allowed:
+        raise DepaiError("Akun ini tidak diizinkan memakai Computer Mode.", code="forbidden", status_code=403)
+    if os.getenv("AGENT_ENABLED", "true").lower() in ("0", "false", "no"):
+        raise DepaiError("Computer Mode dinonaktifkan di server ini.", code="agent_disabled", status_code=403)
+
+
+@app.post("/api/agent/run")
+async def agent_run(body: AgentRunIn, request: Request, user=CurrentUser, llm_factory=Depends(get_agent_llm)):
+    _agent_allowed(user)
+    if body.mode != "computer":
+        raise DepaiError("mode harus 'computer'", code="validation_error", status_code=422)
+    repo_url = (body.repo_url or "").strip() or None
+    try:
+        if repo_url:
+            agent_mod.parse_repo_url(repo_url)
+    except agent_mod.AgentError as exc:
+        raise DepaiError(str(exc), code="invalid_repo_url", status_code=422)
+    uid = str(user["id"])
+    if any(r.status == "running" for r in agent_mod.runs_for(uid)):
+        raise DepaiError("Masih ada agent yang berjalan. Tunggu sampai selesai.", code="agent_busy", status_code=409)
+
+    llm = await llm_factory(user, body.model)
+    workspace = None
+    if body.workspace_path and body.workspace_path.strip():
+        workspace = body.workspace_path.strip()
+    elif not repo_url and not agent_mod.find_repo_in_prompt(body.prompt):
+        repo_url = agent_mod.DEFAULT_REPO_URL or None  # tanpa link: kerjakan di workspace depai-v2-
+
+    state = agent_mod.RunState(run_id=uuid.uuid4().hex[:12], user_id=uid, prompt=body.prompt[:300],
+                               max_steps=body.max_steps or agent_mod.MAX_STEPS)
+    agent_mod.RUNS[state.run_id] = state
+    agent_mod.USER_RUNS.setdefault(uid, []).append(state.run_id)
+    del agent_mod.USER_RUNS[uid][:-10]  # simpan 10 run terakhir per user
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def on_log(line: str):
+        state.logs.append(line)
+        queue.put_nowait({"type": "log", "line": line})
+
+    ag = agent_mod.Agent(llm=llm, github_token=body.github_token, workspace=workspace, max_steps=state.max_steps, on_log=on_log)
+    secrets = ag._secrets()
+
+    async def work() -> dict:
+        try:
+            res = await ag.run(body.prompt, repo_url=repo_url, state=state)
+            state.status, state.files_changed, state.summary, state.commit_url = "done", res["files_changed"], res["summary"], res["commit_url"]
+            state.workspace, state.repo_url = res["workspace"], res["repo_url"]
+        except (agent_mod.AgentError, DepaiError) as exc:
+            state.status, state.error = "error", agent_mod.redact(getattr(exc, "message", str(exc)), secrets)
+            on_log(f"[ERROR] {state.error}")
+        except Exception as exc:  # pragma: no cover - dicatat di log server
+            log.exception("agent run crashed")
+            state.status, state.error = "error", f"Agent gagal ({exc.__class__.__name__})."
+            on_log(f"[ERROR] {state.error}")
+        finally:
+            state.finished_at = time.time()
+            queue.put_nowait(None)
+        return state.public()
+
+    def result_payload() -> dict:
+        return {"run_id": state.run_id, "status": state.status, "logs": state.logs, "files_changed": state.files_changed,
+                "summary": state.summary, "commit_url": state.commit_url, "repo_url": state.repo_url,
+                "workspace": state.workspace, "error": state.error}
+
+    wants_stream = body.stream or "text/event-stream" in request.headers.get("accept", "")
+    if not wants_stream:
+        await work()
+        return result_payload()
+
+    from app.agents.runner import sse
+    task = asyncio.create_task(work())
+
+    async def gen():
+        yield sse({"type": "start", "run_id": state.run_id})
+        while True:
+            try:
+                ev = await asyncio.wait_for(queue.get(), timeout=15)
+            except asyncio.TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            if ev is None:
+                break
+            yield sse(ev)
+        await task
+        yield sse({"type": "result", **result_payload()})
+        yield sse({"type": "done", "status": state.status})
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
+
+
+@app.get("/api/agent/status")
+async def agent_status(run_id: str | None = None, user=CurrentUser):
+    runs = agent_mod.runs_for(str(user["id"]))
+    if run_id:
+        r = next((x for x in runs if x.run_id == run_id), None)
+        if not r:
+            raise DepaiError("Run tidak ditemukan", code="not_found", status_code=404)
+        return r.public()
+    cur = next((x for x in reversed(runs) if x.status == "running"), None)
+    return {
+        "status": "running" if cur else "idle",
+        "current": cur.public() if cur else None,
+        "recent": [x.public(with_logs=False) for x in reversed(runs)][:10],
+        "git_available": agent_mod.git_available(),
+        "git_mode": "git" if agent_mod.git_available() else "github_api",
+        "github_token_configured": bool(os.getenv("GITHUB_TOKEN")),
+        "workspace_root": str(agent_mod.WORKSPACE_ROOT),
+        "default_repo_url": agent_mod.DEFAULT_REPO_URL,
+        "max_steps": agent_mod.MAX_STEPS,
+        "shell_timeout": agent_mod.SHELL_TIMEOUT,
+    }
 
 
 # ---------- frontend build (opsional: satu server untuk API + SPA)
