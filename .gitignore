@@ -1,0 +1,13 @@
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.env
+.env.dev
+data/
+uploads/*
+!uploads/.gitkeep
+sandbox/*
+!sandbox/.gitkeep
+!sandbox/Dockerfile
+.pytest_cache/

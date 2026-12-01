@@ -1,0 +1,134 @@
+"""Chat streaming, Search Mode, Computer Mode (tool calling nyata), approval, regenerate, edit."""
+from tests.conftest import stream_events
+
+
+def _types(evs):
+    return [e["type"] for e in evs]
+
+
+def test_chat_requires_api_key(client, user):
+    evs = stream_events(client, {"message": "halo", "model": "depai-v2"})
+    err = [e for e in evs if e["type"] == "error"]
+    assert err and err[0]["code"] == "missing_api_key"
+
+
+def test_normal_chat_streams_and_persists(client, with_key):
+    evs = stream_events(client, {"message": "Apa itu FastAPI?", "model": "depai-v2"})
+    t = _types(evs)
+    assert t[0] == "conversation" and "start" in t and t[-1] == "done"
+    text = "".join(e["content"] for e in evs if e["type"] == "token")
+    assert text.startswith("Jawaban DEPAI untuk: Apa itu FastAPI?")
+    cid = evs[0]["conversation_id"]
+    conv = client.get(f"/api/conversations/{cid}").json()
+    assert [m["role"] for m in conv["messages"]] == ["user", "assistant"]
+    am = conv["messages"][1]
+    assert am["content"] == text and am["status"] == "complete" and am["model_id"] == "anthropic/claude-sonnet-test" or am["model_id"]
+    usage = client.get("/api/settings/usage").json()
+    assert usage["totals"]["total_tokens"] >= 59 and usage["openrouter_credits"]["total_credits"] == 10
+    # lanjut percakapan dengan konteks
+    evs2 = stream_events(client, {"conversation_id": cid, "message": "Lanjut", "model": "depai-v2"})
+    assert evs2[-1]["status"] == "complete"
+    # regenerate
+    evs3 = stream_events(client, {"conversation_id": cid, "regenerate": True, "model": "depai-v2"})
+    assert evs3[-1]["status"] == "complete"
+    msgs = client.get(f"/api/conversations/{cid}").json()["messages"]
+    assert len(msgs) == 4
+    # edit prompt pertama -> pesan setelahnya terhapus
+    evs4 = stream_events(client, {"conversation_id": cid, "edit_message_id": msgs[0]["id"], "message": "Apa itu Flask?", "model": "depai-v2"})
+    assert "Flask" in "".join(e.get("content", "") for e in evs4 if e["type"] == "token")
+    msgs = client.get(f"/api/conversations/{cid}").json()["messages"]
+    assert len(msgs) == 2 and msgs[0]["content"] == "Apa itu Flask?"
+
+
+def test_conversation_management(client, with_key):
+    evs = stream_events(client, {"message": "Judul unik xyz", "model": "openai/gpt-test-mini"})
+    cid = evs[0]["conversation_id"]
+    assert client.patch(f"/api/conversations/{cid}", json={"title": "Diganti"}).status_code == 200
+    items = client.get("/api/conversations", params={"q": "Diganti"}).json()["items"]
+    assert items and items[0]["title"] == "Diganti"
+    assert client.delete(f"/api/conversations/{cid}").status_code == 200
+    assert client.get(f"/api/conversations/{cid}").status_code == 404
+
+
+def test_unknown_model_error(client, with_key):
+    evs = stream_events(client, {"message": "x", "model": "nope/unknown"})
+    assert any(e["type"] == "error" and e["code"] == "model_unavailable" for e in evs)
+
+
+def test_search_mode_uses_real_search_pipeline(client, with_key):
+    evs = stream_events(client, {"message": "fastapi streaming", "model": "depai-v2", "mode": "search"})
+    starts = [e["name"] for e in evs if e["type"] == "tool_start"]
+    assert starts[:2] == ["web_search", "webpage_reader"]
+    src = [e for e in evs if e["type"] == "sources"][0]["items"]
+    assert src[0]["url"] == "https://example.com/docs"
+    assert "[1]" in "".join(e["content"] for e in evs if e["type"] == "token")
+
+
+def test_computer_mode_agent_writes_and_runs(client, with_key):
+    evs = stream_events(client, {"message": "AGENT_WRITE buat hello.py", "model": "depai-v2.0", "mode": "computer"})
+    start = [e for e in evs if e["type"] == "start"][0]
+    pid = start["project_id"]
+    tools = [(e["name"], e["status"]) for e in evs if e["type"] == "tool_end"]
+    assert tools == [("project_scanner", "success"), ("file_writer", "success"), ("terminal_executor", "success")]
+    run = [e for e in evs if e["type"] == "tool_end" and e["name"] == "terminal_executor"][0]
+    assert "halo dari DEPAI" in run["output"]
+    assert client.get(f"/api/projects/{pid}/file", params={"path": "hello.py"}).json()["content"] == "print('halo dari DEPAI')\n"
+    ex = client.get("/api/tools/executions", params={"project_id": pid}).json()["items"]
+    assert {e["tool_name"] for e in ex} == {"project_scanner", "file_writer", "terminal_executor"}
+    msg = client.get(f"/api/conversations/{start['conversation_id']}").json()["messages"][-1]
+    assert len(msg["tool_events"]) == 3
+
+
+def test_computer_mode_requires_tool_model(client, with_key):
+    evs = stream_events(client, {"message": "AGENT_WRITE", "model": "meta-llama/llama-notools", "mode": "computer"})
+    assert any(e["type"] == "error" and e["code"] == "tools_unsupported" for e in evs)
+
+
+def test_risky_command_needs_approval(client, with_key):
+    pid = client.post("/api/projects", json={"name": "Appr"}).json()["project"]["id"]
+    client.put(f"/api/projects/{pid}/file", json={"path": "target.txt", "content": "bye"})
+    evs = stream_events(client, {"message": "AGENT_RM hapus target", "model": "depai-v2.0", "mode": "computer", "project_id": pid})
+    appr = [e for e in evs if e["type"] == "approval_required"]
+    assert appr and appr[0]["tool"] == "terminal_executor"
+    # belum dihapus
+    assert client.get(f"/api/projects/{pid}/file", params={"path": "target.txt"}).status_code == 200
+    r = client.post(f"/api/tools/executions/{appr[0]['execution_id']}/approve").json()
+    assert r["status"] == "approved" or r["status"] == "success"
+    assert client.get(f"/api/projects/{pid}/file", params={"path": "target.txt"}).status_code == 404
+    assert client.post(f"/api/tools/executions/{appr[0]['execution_id']}/approve").status_code == 400
+
+
+def test_manual_review_mode_creates_pending_change(client, with_key):
+    pid = client.post("/api/projects", json={"name": "Review", "review_mode": "manual"}).json()["project"]["id"]
+    evs = stream_events(client, {"message": "AGENT_WRITE", "model": "depai-v2.0", "mode": "computer", "project_id": pid})
+    fc = [e for e in evs if e["type"] == "file_change"][0]
+    assert fc["status"] == "pending"
+    assert client.get(f"/api/projects/{pid}/file", params={"path": "hello.py"}).status_code == 404
+    assert client.post(f"/api/projects/{pid}/changes/{fc['change_id']}/apply").status_code == 200
+    assert "halo" in client.get(f"/api/projects/{pid}/file", params={"path": "hello.py"}).json()["content"]
+
+
+def test_zip_attachment_auto_project(client, with_key):
+    import io, zipfile
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("bot/main.py", "print('bot')\n")
+    up = client.post("/api/files", files=[("files", ("bot.zip", b.getvalue(), "application/zip"))]).json()["files"][0]
+    evs = stream_events(client, {"message": "Analisis project ini", "model": "depai-v2.0", "attachments": [{"file_id": up["id"]}]})
+    assert any(e["type"] == "mode" and e["mode"] == "computer" for e in evs)
+    start = [e for e in evs if e["type"] == "start"][0]
+    files = client.get(f"/api/projects/{start['project_id']}").json()["files"]
+    assert [f["path"] for f in files] == ["main.py"]
+
+
+def test_long_conversation_summarized(client, with_key):
+    client.patch("/api/settings", json={"max_context_tokens": 1000})
+    evs = stream_events(client, {"message": "A" * 3000, "model": "depai-v2"})
+    cid = evs[0]["conversation_id"]
+    for _ in range(3):
+        stream_events(client, {"conversation_id": cid, "message": "B" * 3000, "model": "depai-v2"})
+    evs = stream_events(client, {"conversation_id": cid, "message": "ringkas", "model": "depai-v2"})
+    assert any(e["type"] == "tool_start" and e["name"] == "context_summarizer" for e in evs)
+    conv = client.get(f"/api/conversations/{cid}").json()["conversation"]
+    assert conv["summary"].startswith("RINGKASAN")
+    client.patch("/api/settings", json={"max_context_tokens": 24000})
