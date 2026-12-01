@@ -34,7 +34,7 @@ class Settings:
     env: str = field(default_factory=lambda: os.getenv("APP_ENV", "development"))
     database_url: str = field(default_factory=lambda: os.getenv("DATABASE_URL", ""))
     encryption_key: str = field(default_factory=lambda: os.getenv("ENCRYPTION_KEY", ""))
-    data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", "./data")).resolve())
+    data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", "/tmp/depai-data" if os.getenv("VERCEL") else "./data")).resolve())
     cors_origins: list[str] = field(
         default_factory=lambda: [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
     )
