@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight, BookOpen, Brain, Check, ChevronDown, Code2, Copy, Download, FolderGit2, Github,
-  Image as ImageIcon, LayoutTemplate, LogIn, Menu, MessageSquare, Phone, Sparkles, SquareTerminal, X, Gauge,
+  Image as ImageIcon, LayoutTemplate, LogIn, Menu, MessageSquare, Phone, Send, Sparkles, SquareTerminal, X, Gauge,
 } from "lucide-react";
 import { Logo, Wordmark } from "../components/Logo";
 import { LINKS } from "../services/links";
@@ -90,22 +90,129 @@ function Nav() {
   );
 }
 
+// Skrip percakapan demo di hero. Pesan user diketik di kolom input lalu dikirim,
+// balasan DEPAI muncul huruf demi huruf (seperti streaming). Diputar berulang.
+const DEMO_CHATS = [
+  [
+    { from: "user", text: "Apakah DEPAI AI tanpa sensor?" },
+    { from: "ai", text: "Tidak. DEPAI AI tetap punya batas keamanan supaya aman dipakai semua orang. Tapi soal ngoding, belajar, dan berkarya, aku siap bantu sepenuhnya." },
+  ],
+  [
+    { from: "user", text: "Ingat ya, proyekku toko kopi pakai Laravel." },
+    { from: "ai", text: "Oke, sudah aku simpan di Memory. Mau aku buatkan halaman menu kopinya sekarang?" },
+    { from: "user", text: "Boleh, sekalian jalankan migrasinya." },
+    { from: "term", lines: ["$ php artisan migrate", "INFO  Running migrations.", "2026_12_03_create_menus_table .... DONE"] },
+  ],
+  [
+    { from: "user", text: "Bisa pasang DEPAI di website PHP aku?" },
+    { from: "ai", text: "Bisa banget. Download depai-php-sdk.zip, upload ke hosting, lalu tempel API key AI kamu. AI milikmu langsung jalan tanpa ribet." },
+  ],
+];
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 function ChatPreview() {
+  const [msgs, setMsgs] = useState([]);      // pesan yang sudah tampil
+  const [draft, setDraft] = useState("");    // teks yang sedang diketik user di input
+  const [thinking, setThinking] = useState(false);
+  const bodyRef = useRef(null);
+
+  useEffect(() => {
+    let alive = true;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const run = async () => {
+      let c = 0;
+      while (alive) {
+        const chat = DEMO_CHATS[c % DEMO_CHATS.length];
+        setMsgs([]); setDraft(""); setThinking(false);
+        await wait(500);
+        for (const m of chat) {
+          if (!alive) return;
+          if (m.from === "user") {
+            if (!reduce) for (let i = 1; i <= m.text.length && alive; i++) { setDraft(m.text.slice(0, i)); await wait(38 + Math.random() * 45); }
+            await wait(350);
+            setDraft("");
+            setMsgs((p) => [...p, { from: "user", text: m.text, done: true }]);
+            await wait(450);
+          } else if (m.from === "ai") {
+            setThinking(true); await wait(reduce ? 200 : 900); setThinking(false);
+            setMsgs((p) => [...p, { from: "ai", text: "", done: false }]);
+            const words = m.text.split(/(\s+)/);
+            let out = "";
+            for (const w of words) {
+              if (!alive) return;
+              out += w;
+              const t = out;
+              setMsgs((p) => p.map((x, i) => (i === p.length - 1 ? { ...x, text: t } : x)));
+              if (!reduce && w.trim()) await wait(55 + Math.random() * 70);
+            }
+            setMsgs((p) => p.map((x, i) => (i === p.length - 1 ? { ...x, done: true } : x)));
+            await wait(700);
+          } else {
+            setThinking(true); await wait(700); setThinking(false);
+            setMsgs((p) => [...p, { from: "term", lines: [], done: false }]);
+            for (let i = 0; i < m.lines.length && alive; i++) {
+              const l = m.lines.slice(0, i + 1);
+              setMsgs((p) => p.map((x, j) => (j === p.length - 1 ? { ...x, lines: l } : x)));
+              await wait(reduce ? 50 : 650);
+            }
+            setMsgs((p) => p.map((x, j) => (j === p.length - 1 ? { ...x, done: true } : x)));
+          }
+        }
+        await wait(3200);
+        c++;
+      }
+    };
+    run();
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => { const el = bodyRef.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs, thinking]);
+
   return (
-    <div className="card p-4 shadow-composer w-full max-w-md">
-      <div className="flex items-center gap-2 pb-3 border-b border-line">
-        <Logo className="h-7 w-7" />
-        <div className="text-sm font-medium">DEPAI V2</div>
-        <span className="chip ml-auto h-6"><span className="h-1.5 w-1.5 rounded-full bg-accent" />online</span>
+    <div className="card w-full max-w-md shadow-composer overflow-hidden">
+      <div className="flex items-center gap-2.5 px-4 h-14 border-b border-line">
+        <Logo className="h-8 w-8" />
+        <div className="leading-tight">
+          <div className="text-sm font-semibold">DEPAI V2</div>
+          <div className="text-[11px] text-mute">{thinking ? "sedang mengetik…" : draft ? "kamu sedang mengetik…" : "Asisten AI kamu"}</div>
+        </div>
+        <span className="chip ml-auto h-6"><span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />online</span>
       </div>
-      <div className="space-y-3 pt-4 text-sm">
-        <div className="ml-auto max-w-[85%] w-fit rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2">Ingat ya, proyekku toko kopi pakai Laravel.</div>
-        <div className="max-w-[90%] w-fit rounded-2xl rounded-bl-md bg-panel px-3.5 py-2">Oke, sudah aku simpan di Memory. Mau aku buatkan halaman menu kopinya sekarang?</div>
-        <div className="ml-auto max-w-[85%] w-fit rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2">Boleh, sekalian jalankan migrasinya.</div>
-        <div className="rounded-xl border border-line bg-bg font-mono text-[12px] leading-relaxed p-3">
-          <div className="text-mute">$ php artisan migrate</div>
-          <div className="text-accent">INFO  Running migrations.</div>
-          <div>2026_12_03_create_menus_table .... DONE</div>
+
+      <div ref={bodyRef} className="h-[280px] sm:h-[320px] overflow-hidden px-4 py-4 space-y-3 text-sm flex flex-col">
+        <div className="mt-auto" />
+        <AnimatePresence initial={false}>
+          {msgs.map((m, i) => (
+            <motion.div key={i} layout initial={{ opacity: 0, y: 10, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.25 }}
+              className={m.from === "user" ? "ml-auto max-w-[85%]" : m.from === "ai" ? "max-w-[90%]" : "w-full"}>
+              {m.from === "user" && <div className="rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 leading-relaxed">{m.text}</div>}
+              {m.from === "ai" && (
+                <div className="flex items-end gap-2">
+                  <Logo className="h-6 w-6 shrink-0" />
+                  <div className={`rounded-2xl rounded-bl-md bg-panel px-3.5 py-2 leading-relaxed ${m.done ? "" : "caret-thin"}`}>{m.text}</div>
+                </div>
+              )}
+              {m.from === "term" && (
+                <div className="rounded-xl border border-line bg-bg font-mono text-[11.5px] sm:text-[12px] leading-relaxed p-3 overflow-x-auto">
+                  {m.lines.map((l, j) => <div key={j} className={j === 0 ? "text-mute" : j === 1 ? "text-accent" : ""}>{l}</div>)}
+                </div>
+              )}
+            </motion.div>
+          ))}
+          {thinking && (
+            <motion.div key="thinking" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-end gap-2">
+              <Logo className="h-6 w-6 shrink-0" />
+              <div className="rounded-2xl rounded-bl-md bg-panel px-3.5 py-3"><span className="thinking-dots"><i /><i /><i /></span></div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      <div className="border-t border-line p-3">
+        <div className="flex items-center gap-2 rounded-xl border border-line bg-bg px-3 h-11">
+          <span className={`flex-1 min-w-0 truncate text-sm ${draft ? "text-ink caret-thin" : "text-mute"}`}>{draft || "Tanya apa saja ke DEPAI…"}</span>
+          <span className={`h-8 w-8 rounded-lg grid place-items-center transition-colors ${draft ? "bg-accent text-white" : "bg-panel text-mute"}`}><Send size={15} /></span>
         </div>
       </div>
     </div>
@@ -123,21 +230,38 @@ export default function LandingPage() {
 
       <section className="relative overflow-hidden">
         <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_50%_at_70%_20%,rgb(var(--accent)/0.12),transparent)]" />
-        <div className="relative max-w-6xl mx-auto px-4 pt-16 pb-20 md:pt-24 md:pb-28 grid md:grid-cols-[1.1fr_1fr] gap-12 items-center">
-          <motion.div {...fade}>
+        <div className="relative max-w-6xl mx-auto px-4 pt-12 pb-16 md:pt-24 md:pb-28 grid md:grid-cols-[1.1fr_1fr] gap-10 md:gap-12 items-center">
+          <motion.div {...fade} className="text-center md:text-left">
             <span className="chip"><Sparkles size={13} className="text-accent" /> Satu platform, banyak model AI</span>
-            <h1 className="mt-5 text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight leading-[1.05]">
-              Your Intelligence.<br />Your Creation.<br /><span className="text-accent">Your DEPAI.</span>
+            <h1 className="mt-6 text-[2.6rem] leading-[1.08] sm:text-6xl lg:text-7xl font-semibold tracking-[-0.035em]">
+              {[
+                ["Your", "Intelligence."],
+                ["Your", "Creation."],
+              ].map(([a, b], i) => (
+                <motion.span key={b} className="block" initial={{ opacity: 0, y: 18 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: false, root: scrollRef }} transition={{ duration: 0.55, delay: 0.1 + i * 0.12, ease: "easeOut" }}>
+                  <span className="text-mute/80 font-medium">{a} </span>{b}
+                </motion.span>
+              ))}
+              <motion.span className="inline-block" initial={{ opacity: 0, y: 18 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: false, root: scrollRef }} transition={{ duration: 0.55, delay: 0.34, ease: "easeOut" }}>
+                <span className="text-mute/80 font-medium">Your </span>
+                <span className="relative inline-block">
+                <span className="bg-gradient-to-r from-accent via-emerald-400 to-sky-500 bg-clip-text text-transparent">DEPAI.</span>
+                <svg aria-hidden viewBox="0 0 300 14" preserveAspectRatio="none" className="absolute -bottom-2 left-0 w-full h-3 text-accent/60">
+                  <motion.path d="M2 9 C 80 2, 200 2, 298 8" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round"
+                    initial={{ pathLength: 0 }} whileInView={{ pathLength: 1 }} viewport={{ once: false, root: scrollRef }} transition={{ duration: 0.8, delay: 0.7, ease: "easeInOut" }} />
+                </svg>
+                </span>
+              </motion.span>
             </h1>
-            <p className="mt-5 text-base sm:text-lg text-mute max-w-xl">
-              Asisten AI untuk chat, telepon suara, membangun proyek, dan menjalankan kode sungguhan. DEPAI mengingat preferensimu dan bekerja hemat kredit.
+            <p className="mt-7 text-base sm:text-lg text-mute max-w-xl mx-auto md:mx-0 leading-relaxed">
+              Kecerdasanmu, karyamu, dalam satu asisten AI. Chat, telepon suara, bangun proyek, dan jalankan kode sungguhan — DEPAI mengingat preferensimu dan tetap hemat kredit.
             </p>
-            <div className="mt-8 flex flex-wrap gap-3">
+            <div className="mt-8 grid grid-cols-2 sm:flex sm:flex-wrap gap-3 justify-center md:justify-start">
+              <Link to="/register" className="btn-accent h-11 px-5 text-[15px] col-span-2 sm:col-span-1">Daftar gratis <ArrowRight size={17} /></Link>
               <Link to="/login" className="btn-primary h-11 px-5 text-[15px]"><LogIn size={17} /> Masuk</Link>
-              <Link to="/register" className="btn-accent h-11 px-5 text-[15px]">Daftar gratis <ArrowRight size={17} /></Link>
-              <Link to="/docs" className="btn-outline h-11 px-5 text-[15px]"><BookOpen size={17} /> Cek dokumentasi</Link>
+              <Link to="/docs" className="btn-outline h-11 px-5 text-[15px]"><BookOpen size={17} /> Dokumentasi</Link>
             </div>
-            <div className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-sm text-mute">
+            <div className="mt-8 flex flex-wrap justify-center md:justify-start gap-x-5 gap-y-2 text-sm text-mute">
               {["Tanpa simulasi", "API key terenkripsi", "Bahasa Indonesia"].map((t) => <span key={t} className="inline-flex items-center gap-1.5"><Check size={15} className="text-accent" />{t}</span>)}
             </div>
           </motion.div>

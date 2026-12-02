@@ -85,6 +85,7 @@ body {
 .dark .hljs-tag, .dark .hljs-name { color: #ff9a9a; }
 
 .caret::after { content: ""; display: inline-block; width: 0.5em; height: 1.05em; margin-left: 2px; vertical-align: -0.15em; background: rgb(var(--accent)); animation: blink 1s steps(2) infinite; border-radius: 2px; }
+.caret-thin::after { content: ""; display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -0.18em; background: rgb(var(--accent)); animation: blink 0.9s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .safe-bottom { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
