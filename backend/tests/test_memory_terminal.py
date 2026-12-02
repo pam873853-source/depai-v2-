@@ -121,3 +121,24 @@ def test_image_falls_back_to_free_engine_when_no_credit(client, user, monkeypatc
     tok = "".join(e.get("content", "") for e in evs if e["type"] == "token")
     assert "/api/images/" in tok, evs
     assert evs[-1]["status"] == "complete"
+
+
+def test_chat_super_hemat_small_prompt_keeps_memory(client, with_key):
+    from tests import fake_openrouter as fake
+    from app.services import token_saver as ts
+    stream_events(client, {"message": "ingat bahwa aku pakai PostgreSQL untuk semua project", "model": "depai-v2"})
+    stream_events(client, {"message": "catat: panggil aku Bos", "model": "depai-v2"})
+    evs = stream_events(client, {"message": "halo apa kabar", "model": "depai-v2"})
+    assert evs[-1]["status"] == "complete"
+    body = fake.LAST_STREAM
+    system = body["messages"][0]["content"]
+    system = system if isinstance(system, str) else system[0]["text"]
+    assert ts.est_tokens(system) <= 200, system
+    assert "DEPAI V2" in system and "Bos" in system  # instruksi/preferensi selalu ikut
+    assert body["max_tokens"] <= 140  # obrolan ringan → jawaban pendek
+    evs = stream_events(client, {"message": "database apa yang cocok untuk project ini", "model": "depai-v2"})
+    system = fake.LAST_STREAM["messages"][0]["content"]
+    system = system if isinstance(system, str) else system[0]["text"]
+    assert "PostgreSQL" in system  # memori relevan ikut dikirim
+    evs = stream_events(client, {"message": "buatkan kode login php lengkap", "model": "depai-v2"})
+    assert fake.LAST_STREAM["max_tokens"] > 140  # tugas panjang tetap dapat jatah jawaban penuh

@@ -94,6 +94,9 @@ def _last_user(messages):
     return ""
 
 
+LAST_STREAM: dict = {}  # payload chat streaming terakhir (untuk tes hemat token)
+
+
 @app.post("/api/v1/chat/completions")
 async def completions(request: Request, authorization: str | None = Header(None)):
     if (err := _auth(authorization)):
@@ -101,6 +104,9 @@ async def completions(request: Request, authorization: str | None = Header(None)
     body = await request.json()
     msgs = body["messages"]
     user = _last_user(msgs)
+    if body.get("stream"):
+        LAST_STREAM.clear()
+        LAST_STREAM.update(body)
     if body.get("model") == "missing/model":
         return JSONResponse({"error": {"code": 404, "message": "No endpoints found"}}, status_code=404)
     if not body.get("stream"):

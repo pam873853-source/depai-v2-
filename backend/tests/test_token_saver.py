@@ -22,8 +22,9 @@ def test_prompt_cache_skips_auto_cached_providers():
 def test_slim_history_keeps_recent_full():
     hist = [{"role": "assistant", "content": "X" * 10000} for _ in range(6)]
     out = ts.slim_history(hist)
-    assert all(len(h["content"]) < 4000 and ts.MARK in h["content"] for h in out[:2])
-    assert all(h["content"] == "X" * 10000 for h in out[2:])
+    keep = min(ts.settings.history_keep_full, ts.settings.credit_saver_keep_full) if ts.settings.credit_saver else ts.settings.history_keep_full
+    assert all(len(h["content"]) < 4000 and ts.MARK in h["content"] for h in out[:-keep])
+    assert all(h["content"] == "X" * 10000 for h in out[-keep:])
 
 
 def test_compact_agent_messages_idempotent():
@@ -56,3 +57,26 @@ def test_reasoning_params_only_for_profiles():
     assert ts.reasoning_params("depai-v2.0", meta) == {"reasoning": {"effort": "low"}}
     assert ts.reasoning_params("openai/gpt-5", meta) == {}
     assert ts.reasoning_params("depai-v2", {"supported_parameters": []}) == {}
+
+
+def test_lite_prompts_are_small():
+    from app.agents.profiles import DEPAI_V2_PROMPT, LITE_PROMPTS
+    for p in LITE_PROMPTS.values():
+        assert ts.est_tokens(p) <= 150 and "DEPAI" in p
+    assert ts.est_tokens(LITE_PROMPTS["depai-v2"]) < ts.est_tokens(DEPAI_V2_PROMPT) / 4
+    assert ts.lite_chat("normal", "depai-v2") and ts.lite_chat("search", "depai-v2.0")
+    assert not ts.lite_chat("computer", "depai-v2") and not ts.lite_chat("normal", "openai/gpt-5")
+
+
+def test_light_message_detection():
+    for t in ("halo", "apa kabar?", "kamu siapa", "ibukota jepang apa"):
+        assert ts.is_light_message(t)
+    for t in ("buatkan kode login php", "jelaskan detail cara kerja react", "x" * 400, "```py\nprint(1)\n```"):
+        assert not ts.is_light_message(t)
+    assert not ts.is_light_message("halo", attachments=[{"id": 1}])
+
+
+def test_no_reasoning_params():
+    assert ts.no_reasoning_params({"supported_parameters": ["reasoning"]}) == {"reasoning": {"effort": "none"}}
+    assert ts.no_reasoning_params({"supported_parameters": ["reasoning"], "reasoning": {"mandatory": True}}) == {"reasoning": {"effort": "minimal"}}
+    assert ts.no_reasoning_params({"supported_parameters": []}) == {}

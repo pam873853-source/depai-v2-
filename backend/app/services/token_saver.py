@@ -17,6 +17,7 @@ Semua bisa diatur lewat environment variable (lihat app/core/config.py & .env.ex
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from app.core.config import settings
@@ -84,6 +85,7 @@ def slim_history(history: list[dict]) -> list[dict]:
     limit, keep = settings.history_msg_chars, settings.history_keep_full
     if settings.credit_saver and settings.credit_saver_msg_chars > 0:
         limit = min(limit, settings.credit_saver_msg_chars) if limit > 0 else settings.credit_saver_msg_chars
+        keep = min(keep, settings.credit_saver_keep_full)
     if limit <= 0:
         return history
     cut = max(0, len(history) - keep)
@@ -164,6 +166,39 @@ async def summary_model(default_model_id: str) -> str:
         return cheap or default_model_id
     except Exception:  # jangan pernah menggagalkan chat karena pemilihan model ringkasan
         return default_model_id
+
+
+# ------------------------------------------------------------------ 6. chat super hemat
+def lite_chat(mode: str, model_key: str) -> bool:
+    from app.agents.profiles import LITE_PROMPTS
+    return settings.credit_saver and settings.chat_lite_prompt and mode != "computer" and model_key in LITE_PROMPTS
+
+
+_LONG = re.compile(
+    r"```|\b(kode|code|coding|script|skrip|program|fungsi|function|class|api|html|css|js|javascript|typescript|python|php|java|"
+    r"golang|sql|query|database|react|vue|laravel|node|bot|website|web|aplikasi|app|error|bug|debug|perbaiki|fix|"
+    r"jelaskan|penjelasan|detail|lengkap|langkah|tutorial|cara|contoh|panduan|artikel|esai|essay|cerita|puisi|surat|"
+    r"ringkas|rangkum|terjemah|translate|bandingkan|analisis|analisa|daftar|list|tabel|rencana|strategi|soal|hitung|"
+    r"rumus|resep|makalah|laporan|proposal|caption|skripsi)\w*", re.I)
+
+
+def is_light_message(text: str, attachments: list | None = None) -> bool:
+    """Obrolan/pertanyaan ringan (sapaan, tanya singkat) → boleh dibatasi jawaban pendek. Tanpa AI (gratis)."""
+    t = (text or "").strip()
+    return bool(t) and not attachments and len(t) <= 220 and t.count("\n") <= 2 and not _LONG.search(t)
+
+
+def no_reasoning_params(meta: dict | None) -> dict:
+    """Matikan reasoning bila model mendukung & tidak mewajibkannya."""
+    if not meta or "reasoning" not in (meta.get("supported_parameters") or []):
+        return {}
+    r = meta.get("reasoning") if isinstance(meta.get("reasoning"), dict) else {}
+    if r.get("mandatory"):
+        return {"reasoning": {"effort": "minimal"}}
+    efforts = r.get("supported_efforts")
+    if efforts and "none" not in efforts:
+        return {"reasoning": {"effort": "minimal" if "minimal" in efforts else efforts[-1]}}
+    return {"reasoning": {"effort": "none"}}
 
 
 def reasoning_params(model_key: str, meta: dict | None) -> dict:

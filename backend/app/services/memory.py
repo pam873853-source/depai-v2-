@@ -128,28 +128,63 @@ async def forget(user_id, query: str, project_id=None) -> list[dict]:
     return hit
 
 
-async def context_block(user_id, project_id=None) -> str:
-    """Blok ringkas untuk system prompt: memori global + memori project aktif (yang dipin & terbaru dulu)."""
+_WORD = re.compile(r"[a-z0-9]{3,}")
+_STOP = {"yang", "dan", "ini", "itu", "untuk", "dengan", "aku", "kamu", "saya", "pengguna", "apa", "bisa", "ada", "tidak",
+         "nggak", "gak", "mau", "dong", "deh", "sih", "kok", "juga", "lagi", "sama", "the", "and", "for", "you"}
+
+
+def _words(t: str) -> set[str]:
+    return {w for w in _WORD.findall((t or "").lower()) if w not in _STOP}
+
+
+async def context_block(user_id, project_id=None, query: str | None = None, compact: bool = False) -> str:
+    """Blok ringkas untuk system prompt: memori global + memori project aktif (yang dipin & terbaru dulu).
+
+    compact=True (chat super hemat): hanya memori yang relevan dengan pesan saat ini — yang dipin, preferensi &
+    instruksi (selalu berlaku), lalu yang kata kuncinya cocok — dengan batas karakter kecil. Semua memori tetap
+    tersimpan; yang tidak relevan cukup tidak dikirim di pesan ini."""
     rows = await db.fetch_all(
-        "SELECT m.id, m.kind, m.content, m.project_id, p.name AS project_name FROM user_memories m "
+        "SELECT m.id, m.kind, m.content, m.project_id, m.pinned, p.name AS project_name FROM user_memories m "
         "LEFT JOIN projects p ON p.id = m.project_id WHERE m.user_id=%s AND (m.project_id IS NULL OR m.project_id=%s) "
         "ORDER BY m.pinned DESC, (m.project_id IS NOT NULL) DESC, m.updated_at DESC LIMIT %s", user_id, project_id, BLOCK_ITEMS)
     if not rows:
         return ""
+    limit = BLOCK_CHARS
+    if compact:
+        from app.core.config import settings
+        limit = settings.memory_block_chars_lite
+        q = _words(query or "")
+
+        def score(r):
+            hit = len(q & _words(r["content"]))
+            return (bool(r.get("pinned")), hit > 0, r["kind"] in ("instruction", "preference"), hit)
+        rows = sorted((r for r in rows if r.get("pinned") or r["kind"] in ("instruction", "preference")
+                       or (q & _words(r["content"])) or (r.get("project_id") and project_id)), key=score, reverse=True)
+        if not rows:
+            return ""
     lines, used, ids = [], 0, []
     for r in rows:
-        label = f"proyek {r['project_name']}" if r.get("project_id") and r.get("project_name") else KIND_LABEL.get(r["kind"], r["kind"])
-        line = f"- [{label}] {r['content']}"
-        if used + len(line) > BLOCK_CHARS:
+        if compact:
+            line = f"- {r['content']}"
+        else:
+            label = f"proyek {r['project_name']}" if r.get("project_id") and r.get("project_name") else KIND_LABEL.get(r["kind"], r["kind"])
+            line = f"- [{label}] {r['content']}"
+        if used + len(line) > limit:
+            if compact:
+                continue  # coba memori lain yang lebih pendek
             break
         lines.append(line)
         used += len(line)
         ids.append(r["id"])
+    if not lines:
+        return ""
     if ids:
         try:
             await db.execute("UPDATE user_memories SET use_count=use_count+1, last_used_at=NOW() WHERE id = ANY(%s)", ids)
         except Exception:  # statistik pemakaian tidak boleh menggagalkan chat
             pass
+    if compact:
+        return "INGATAN tentang pengguna (pakai bila relevan, jangan disebut):\n" + "\n".join(lines)
     return ("DEPAI MEMORY — hal yang kamu ingat tentang pengguna ini dari percakapan sebelumnya. Gunakan secara natural bila relevan "
             "(jangan dibacakan sebagai daftar, jangan disebut kecuali ditanya). Instruksi pengguna di pesan terbaru lebih diutamakan.\n"
             + "\n".join(lines))

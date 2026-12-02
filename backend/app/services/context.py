@@ -83,11 +83,12 @@ async def summarize(user_id, conv: dict, dropped: list[dict], api_key: str, mode
         return conv.get("summary")
     transcript = "\n".join(f"{r['role'].upper()}: {r['content'][:1500]}" for r in dropped)[-24000:]
     prev = conv.get("summary") or ""
+    words = settings.credit_saver_summary_words if settings.credit_saver else 250
     prompt = ("Perbarui ringkasan percakapan berikut. Pertahankan: tujuan pengguna, keputusan, instruksi penting, "
-              "nama file/project, teknologi, dan pekerjaan yang belum selesai. Tulis padat dalam poin-poin, maksimal 250 kata.\n\n"
+              f"nama file/project, teknologi, dan pekerjaan yang belum selesai. Tulis padat dalam poin-poin, maksimal {words} kata.\n\n"
               f"RINGKASAN SEBELUMNYA:\n{prev or '(belum ada)'}\n\nPESAN BARU UNTUK DIRANGKUM:\n{transcript}")
     try:
-        data = await openrouter.chat(api_key, {"model": model_id, "max_tokens": 600, "temperature": 0.2,
+        data = await openrouter.chat(api_key, {"model": model_id, "max_tokens": 600 if words > 120 else 260, "temperature": 0.2,
                                                "messages": [{"role": "user", "content": prompt}]})
         summary = data["choices"][0]["message"]["content"].strip()
         u = data.get("usage") or {}

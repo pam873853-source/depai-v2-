@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator
 
 import anyio
 
-from app.agents.profiles import COMPUTER_ADDENDUM, SEARCH_ADDENDUM, VOICE_ADDENDUM
+from app.agents.profiles import COMPUTER_ADDENDUM, LITE_PROMPTS, SEARCH_ADDENDUM, VOICE_ADDENDUM
 from app.core.config import settings
 from app.core.errors import DepaiError
 from app.core.logging import log
@@ -284,20 +284,26 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         # ---------- system prompt & konteks
         # Hanya tanggal (bukan jam/menit) agar awal prompt stabil & bisa di-cache provider (hemat token).
         now = datetime.now(timezone.utc).strftime("%A, %d %B %Y")
-        sys_parts = [resolved.system_prompt, f"Tanggal hari ini (UTC): {now}."]
+        voice = bool(req.get("voice")) and mode != "computer"
+        # Chat super hemat: prompt sistem ringkas (±120 token) untuk chat biasa; Computer Mode tetap prompt lengkap.
+        lite = token_saver.lite_chat(mode, resolved.model_key)
+        short = lite and not voice and token_saver.is_light_message(text, attachments)
+        if lite:
+            sys_parts = [LITE_PROMPTS[resolved.model_key], f"Tanggal: {datetime.now(timezone.utc):%Y-%m-%d}."]
+        else:
+            sys_parts = [resolved.system_prompt, f"Tanggal hari ini (UTC): {now}."]
         if mode == "search":
             sys_parts.append(SEARCH_ADDENDUM)
         if mode == "computer":
             sys_parts.append(COMPUTER_ADDENDUM)
-        voice = bool(req.get("voice")) and mode != "computer"
         if voice:
             sys_parts.append(VOICE_ADDENDUM)
-        if settings.credit_saver and not voice:
+        if settings.credit_saver and not voice and not lite:
             sys_parts.append("HEMAT KREDIT: jawab padat dan langsung ke inti, tanpa basa-basi, pengulangan, atau ringkasan penutup yang tidak perlu. "
                              "Tetap lengkap dan akurat bila pengguna meminta detail, kode, atau penjelasan panjang.")
         if mem_on:
             try:
-                sys_parts.append(await memory_svc.context_block(user_id, project_id))
+                sys_parts.append(await memory_svc.context_block(user_id, project_id, query=text, compact=lite))
             except Exception:  # memori tidak boleh menggagalkan chat
                 log.info("memory context dilewati", exc_info=True)
         if project_id:
@@ -347,8 +353,10 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         out_tokens = model_svc.clamp_output_tokens(resolved)
         if voice:
             out_tokens = min(out_tokens, settings.voice_call_max_tokens)
+        elif short:  # obrolan/pertanyaan ringan → jawaban singkat (target ±90 token)
+            out_tokens = min(out_tokens, settings.chat_short_max_output)
         budget = min(int(us["max_context_tokens"]), int(window * 0.75) - out_tokens)
-        hist_budget = max(1500, budget - ctx_svc.est_tokens(system) - ctx_svc.est_tokens(att_text) - ctx_svc.est_tokens(text))
+        hist_budget = max(0 if lite else 1500, budget - ctx_svc.est_tokens(system) - ctx_svc.est_tokens(att_text) - ctx_svc.est_tokens(text))
         hist_budget = token_saver.history_budget(hist_budget)
         history, dropped = await ctx_svc.history_messages(conv, hist_budget, exclude_id=um["id"])
         history = token_saver.slim_history(history)
@@ -372,7 +380,9 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         params: dict = {"model": resolved.model_id, "max_tokens": out_tokens}
         if openrouter.supports(resolved.meta, "temperature"):
             params["temperature"] = resolved.temperature
-        if not voice:  # telepon suara butuh balasan cepat → tanpa reasoning
+        if voice or short:  # telepon & obrolan ringan: tanpa "berpikir" (token reasoning dihitung sebagai token jawaban)
+            params.update(token_saver.no_reasoning_params(resolved.meta))
+        else:
             params.update(token_saver.reasoning_params(resolved.model_key, resolved.meta))
 
         # ---------- loop (normal/search = 1 langkah; computer = multi-langkah dengan tools)
