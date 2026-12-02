@@ -92,9 +92,9 @@ async def summarize(user_id, conv: dict, dropped: list[dict], api_key: str, mode
         summary = data["choices"][0]["message"]["content"].strip()
         u = data.get("usage") or {}
         await db.execute(
-            "INSERT INTO usage_logs (user_id, conversation_id, model_id, purpose, prompt_tokens, completion_tokens, total_tokens, cost_usd) "
-            "VALUES (%s,%s,%s,'summary',%s,%s,%s,%s)", user_id, conv["id"], model_id, u.get("prompt_tokens", 0),
-            u.get("completion_tokens", 0), u.get("total_tokens", 0), u.get("cost"))
+            "INSERT INTO usage_logs (user_id, conversation_id, model_id, purpose, prompt_tokens, completion_tokens, total_tokens, cost_usd, generation_id) "
+            "VALUES (%s,%s,%s,'summary',%s,%s,%s,%s,%s)", user_id, conv["id"], model_id, u.get("prompt_tokens", 0),
+            u.get("completion_tokens", 0), u.get("total_tokens", 0), u.get("cost"), data.get("id"))
     except Exception as exc:
         log.warning("summarize failed: %s", exc)
         return prev or None

@@ -83,6 +83,36 @@ async def get_credits(api_key: str) -> dict | None:
     return r.json().get("data")
 
 
+async def _get_json(api_key: str, path: str, params: dict | None = None, timeout: float = 15) -> tuple[int, Any]:
+    """GET mentah ke OpenRouter; kembalikan (status_code, json|None). Tidak raise untuk status HTTP."""
+    async with httpx.AsyncClient(timeout=timeout) as c:
+        try:
+            r = await c.get(f"{settings.openrouter_base_url}{path}", headers=_headers(api_key), params=params)
+        except httpx.HTTPError:
+            return 0, None
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, None
+
+
+async def get_key_info(api_key: str) -> dict | None:
+    """GET /key: usage (total/harian/mingguan/bulanan), limit, sisa limit, kuota model gratis, BYOK."""
+    code, data = await _get_json(api_key, "/key")
+    return (data or {}).get("data") if code == 200 else None
+
+
+async def get_activity(api_key: str, date: str | None = None) -> tuple[int, Any]:
+    """GET /activity: aktivitas harian per model endpoint (30 hari) — butuh provisioning/management key."""
+    return await _get_json(api_key, "/activity", {"date": date} if date else None, timeout=25)
+
+
+async def get_generation(api_key: str, gen_id: str) -> dict | None:
+    """GET /generation?id=…: statistik persis satu permintaan (biaya, token native, provider, latensi)."""
+    code, data = await _get_json(api_key, "/generation", {"id": gen_id}, timeout=10)
+    return (data or {}).get("data") if code == 200 else None
+
+
 async def list_models(force: bool = False) -> list[dict]:
     if not force and _MODELS_CACHE["data"] and time.time() - _MODELS_CACHE["at"] < MODELS_TTL:
         return _MODELS_CACHE["data"]

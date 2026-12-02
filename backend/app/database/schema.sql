@@ -458,4 +458,16 @@ INSERT INTO schema_migrations (version, description)
 VALUES ('2026.12.004', 'playgrounds untuk AI Playground')
 ON CONFLICT (version) DO NOTHING;
 
+-- ---------------------------------------------------------------------
+-- 24. ID generation OpenRouter (statistik real-time /api/v1/generation)
+-- ---------------------------------------------------------------------
+ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS generation_id VARCHAR(120);
+-- DEPAI Studio: jenis proyek yang dibuat (website | telegram | whatsapp | api | app)
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS studio_kind VARCHAR(20);
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS studio_stack VARCHAR(40);
+
+INSERT INTO schema_migrations (version, description)
+VALUES ('2026.12.005', 'usage_logs.generation_id + projects.studio_kind (DEPAI Studio)')
+ON CONFLICT (version) DO NOTHING;
+
 COMMIT;

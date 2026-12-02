@@ -382,10 +382,10 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
                     usage_tot["cost"] += float(u.get("cost") or 0)
                     await db.execute(
                         "INSERT INTO usage_logs (user_id, conversation_id, message_id, model_key, model_id, mode, purpose, prompt_tokens, "
-                        "completion_tokens, total_tokens, cost_usd, latency_ms) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        "completion_tokens, total_tokens, cost_usd, latency_ms, generation_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                         user_id, conv["id"], am_id, resolved.model_key, chunk.get("model") or resolved.model_id, mode,
                         "agent_step" if use_tools else "chat", u.get("prompt_tokens") or 0, u.get("completion_tokens") or 0,
-                        u.get("total_tokens") or 0, u.get("cost"), int((time.monotonic() - t0) * 1000))
+                        u.get("total_tokens") or 0, u.get("cost"), int((time.monotonic() - t0) * 1000), chunk.get("id"))
                 for ch in chunk.get("choices") or []:
                     delta = ch.get("delta") or {}
                     if delta.get("reasoning"):

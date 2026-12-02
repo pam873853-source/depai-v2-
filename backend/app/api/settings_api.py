@@ -12,7 +12,7 @@ from app.security.crypto import decrypt_secret, encrypt_secret, key_hint
 from app.services import openrouter
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
-PROVIDERS = {"openrouter", "tavily", "brave"}
+PROVIDERS = {"openrouter", "tavily", "brave", "openrouter_provisioning"}
 
 
 class SettingsPatch(BaseModel):
@@ -67,6 +67,15 @@ async def _validate_and_store(user_id, provider: str, key: str) -> dict:
         info = await openrouter.validate_key(key)  # raise jika invalid → tidak disimpan
         status, msg = "valid", "Terhubung ke OpenRouter"
         meta = {k: info.get(k) for k in ("label", "limit", "limit_remaining", "usage", "is_free_tier") if k in info}
+    elif provider == "openrouter_provisioning":
+        # Provisioning / management key OpenRouter: hanya untuk membaca Activity (statistik sama persis dengan dashboard OpenRouter)
+        code, _ = await openrouter.get_activity(key)
+        if code in (401, 403):
+            raise DepaiError("Key ini bukan provisioning/management key OpenRouter. Buat di openrouter.ai/settings/provisioning-keys.",
+                             code="invalid_provisioning_key")
+        if code != 200:
+            raise DepaiError("Tidak dapat memvalidasi provisioning key ke OpenRouter. Coba lagi.", code="network_error", retryable=True)
+        status, msg = "valid", "Provisioning key aktif (Activity OpenRouter)"
     row = await db.fetch_one(
         """INSERT INTO api_configurations (user_id, provider, encrypted_key, key_hint, status, status_message, last_validated_at, metadata)
            VALUES (%s,%s,%s,%s,%s,%s, CASE WHEN %s THEN NOW() END, %s)
@@ -147,3 +156,106 @@ async def usage(days: int = 30, user=CurrentUser):
         pass
     return {"days": days, "totals": totals, "period": period, "by_model": by_model, "by_purpose": by_purpose, "daily": daily,
             "recent": recent, "openrouter_credits": credits}
+
+
+
+# ===================================================================== Statistik real-time langsung dari OpenRouter
+import asyncio  # noqa: E402
+import time as _time  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+
+_GEN_CACHE: dict[str, dict] = {}
+_ACT_CACHE: dict[str, tuple[float, dict]] = {}
+KEY_FIELDS = ("label", "usage", "usage_daily", "usage_weekly", "usage_monthly", "byok_usage", "byok_usage_daily", "byok_usage_weekly",
+              "byok_usage_monthly", "limit", "limit_remaining", "limit_reset", "is_free_tier", "free_model_daily_requests",
+              "include_byok_in_limit", "expires_at", "rate_limit")
+GEN_FIELDS = ("id", "model", "provider_name", "total_cost", "upstream_inference_cost", "cache_discount", "tokens_prompt", "tokens_completion",
+              "native_tokens_prompt", "native_tokens_completion", "native_tokens_reasoning", "native_tokens_cached", "latency",
+              "generation_time", "finish_reason", "streamed", "cancelled", "is_byok", "created_at")
+
+
+async def _provisioning_key(user_id) -> str | None:
+    row = await db.fetch_one("SELECT encrypted_key FROM api_configurations WHERE user_id=%s AND provider='openrouter_provisioning'", user_id)
+    return decrypt_secret(row["encrypted_key"]) if row else None
+
+
+def _summarize_activity(rows: list[dict]) -> dict:
+    daily: dict[str, dict] = {}
+    models: dict[str, dict] = {}
+    providers: dict[str, dict] = {}
+    num = ("usage", "byok_usage_inference", "requests", "prompt_tokens", "completion_tokens", "reasoning_tokens")
+    for r in rows:
+        d = str(r.get("date") or "")[:10]
+        for bucket, k in ((daily, d), (models, r.get("model") or r.get("model_permaslug") or "?"), (providers, r.get("provider_name") or "?")):
+            b = bucket.setdefault(k, {f: 0 for f in num})
+            for f in num:
+                b[f] += float(r.get(f) or 0)
+    totals = {f: sum(float(r.get(f) or 0) for r in rows) for f in num}
+    srt = lambda m, key: [{key: k, **v} for k, v in sorted(m.items(), key=lambda x: -x[1]["usage"] - x[1]["requests"] / 1e9)]  # noqa: E731
+    return {"daily": [{"date": k, **v} for k, v in sorted(daily.items())], "by_model": srt(models, "model"),
+            "by_provider": srt(providers, "provider"), "totals": totals}
+
+
+async def _activity(user_id, inference_key: str) -> dict:
+    cached = _ACT_CACHE.get(str(user_id))
+    if cached and _time.time() - cached[0] < 60:
+        return cached[1]
+    pkey = await _provisioning_key(user_id)
+    code, data = await openrouter.get_activity(pkey or inference_key)
+    if code == 200:
+        rows = (data or {}).get("data") or []
+        out = {"available": True, "source": "provisioning_key" if pkey else "api_key", "rows": rows[:500], **_summarize_activity(rows)}
+    elif code in (401, 403):
+        out = {"available": False, "reason": "needs_provisioning_key",
+               "message": "Data Activity OpenRouter (sama persis dengan halaman Activity) butuh provisioning key. Tambahkan di bawah."}
+    else:
+        out = {"available": False, "reason": "unavailable", "message": "OpenRouter Activity sedang tidak dapat diakses."}
+    _ACT_CACHE[str(user_id)] = (_time.time(), out)
+    return out
+
+
+async def _generation(api_key: str, gen_id: str) -> dict | None:
+    if gen_id in _GEN_CACHE:
+        return _GEN_CACHE[gen_id]
+    g = await openrouter.get_generation(api_key, gen_id)
+    if g:
+        g = {k: g.get(k) for k in GEN_FIELDS}
+        if g.get("total_cost") is not None:  # statistik final → aman di-cache
+            if len(_GEN_CACHE) > 5000:
+                _GEN_CACHE.clear()
+            _GEN_CACHE[gen_id] = g
+    return g
+
+
+@router.get("/usage/live")
+async def usage_live(user=CurrentUser):
+    """Statistik real-time diambil langsung dari OpenRouter: /key, /credits, /activity, /generation."""
+    uid = user["id"]
+    try:
+        key = await openrouter.get_user_key(uid)
+    except DepaiError as exc:
+        return {"connected": False, "message": exc.message, "fetched_at": datetime.now(timezone.utc).isoformat()}
+    own = await db.fetch_one("SELECT 1 AS x FROM api_configurations WHERE user_id=%s AND provider='openrouter'", uid)
+    logs = await db.fetch_all(
+        "SELECT generation_id, purpose, mode, created_at, model_id, total_tokens, cost_usd FROM usage_logs "
+        "WHERE user_id=%s AND generation_id IS NOT NULL ORDER BY created_at DESC LIMIT 12", uid)
+    async def none():
+        return None
+    if own:
+        info, credits, activity, *gens = await asyncio.gather(
+            openrouter.get_key_info(key), openrouter.get_credits(key), _activity(uid, key),
+            *[_generation(key, lg["generation_id"]) for lg in logs])
+    else:  # key bersama milik server: jangan tampilkan saldo/aktivitas akun pemilik server ke user lain
+        info, credits, *gens = await asyncio.gather(none(), none(), *[_generation(key, lg["generation_id"]) for lg in logs])
+        activity = {"available": False, "reason": "shared_key",
+                    "message": "Kamu memakai API key bersama server. Simpan API key OpenRouter milikmu di Settings agar saldo & aktivitas akunmu tampil."}
+    generations = []
+    for lg, g in zip(logs, gens):
+        generations.append({"generation_id": lg["generation_id"], "purpose": lg["purpose"], "logged_at": lg["created_at"],
+                            "fallback_model": lg["model_id"], "fallback_tokens": lg["total_tokens"], "fallback_cost": lg["cost_usd"],
+                            "openrouter": g})
+    if credits:
+        credits = {**credits, "remaining": float(credits.get("total_credits") or 0) - float(credits.get("total_usage") or 0)}
+    return {"connected": True, "shared_server_key": not own, "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "key": {k: info.get(k) for k in KEY_FIELDS} if info else None, "credits": credits, "activity": activity,
+            "generations": generations, "has_provisioning_key": bool(await _provisioning_key(uid))}

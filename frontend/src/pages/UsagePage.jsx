@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BarChart3, Clock, Coins, Loader2, MessageSquare, RefreshCw, Zap } from "lucide-react";
+import { BarChart3, Clock, Coins, ExternalLink, KeyRound, Loader2, MessageSquare, Pause, Play, RefreshCw, Trash2, Zap } from "lucide-react";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 
@@ -7,7 +7,7 @@ const fmt = (n) => Number(n || 0).toLocaleString("id-ID");
 const usd = (n) => (n == null ? "—" : `$${Number(n).toFixed(Number(n) < 1 ? 4 : 2)}`);
 const PURPOSE = {
   chat: "Chat", agent_step: "Chat + tools / Computer Mode", agent: "Computer Mode", playground: "AI Playground", code_studio: "AI Code Studio", github: "GitHub AI",
-  title: "Judul otomatis", voice: "Panggilan suara", summary: "Ringkasan", image: "Gambar",
+  depai_studio: "DEPAI Studio", title: "Judul otomatis", voice: "Panggilan suara", summary: "Ringkasan", image: "Gambar",
 };
 
 function Stat({ icon: Icon, label, value, sub }) {
@@ -96,6 +96,156 @@ function Bars({ rows, label, total }) {
   );
 }
 
+
+const usd6 = (n) => (n == null ? "—" : `$${Number(n).toFixed(Number(n) !== 0 && Math.abs(Number(n)) < 0.01 ? 6 : 4)}`);
+
+function CostBars({ rows }) {
+  const [hover, setHover] = useState(null);
+  if (!rows?.length) return <p className="text-sm text-mute">Belum ada aktivitas 30 hari terakhir.</p>;
+  const max = Math.max(1e-9, ...rows.map((r) => r.usage));
+  const W = 720, H = 160, bw = W / rows.length;
+  return (
+    <div className="relative">
+      <svg viewBox={`0 0 ${W} ${H + 18}`} className="w-full h-auto" role="img" aria-label="Biaya per hari (OpenRouter Activity)">
+        {rows.map((r, i) => {
+          const h = Math.max(1, (r.usage / max) * (H - 8));
+          return (
+            <g key={r.date} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onClick={() => setHover(i)}>
+              <rect x={i * bw} y={0} width={bw} height={H} fill="transparent" />
+              <rect x={i * bw + bw * 0.15} y={H - h} width={bw * 0.7} height={h} rx="1.5" className="fill-accent" />
+              {(rows.length <= 12 || i % Math.ceil(rows.length / 10) === 0) && <text x={i * bw + bw / 2} y={H + 13} textAnchor="middle" className="fill-mute" fontSize="9">{r.date.slice(5)}</text>}
+            </g>
+          );
+        })}
+      </svg>
+      {hover != null && (
+        <div className="absolute top-0 right-0 card px-3 py-2 text-xs shadow pointer-events-none">
+          <p className="font-medium">{rows[hover].date} (UTC)</p>
+          <p>Biaya: {usd6(rows[hover].usage)}</p>
+          <p className="text-mute">{fmt(rows[hover].requests)} permintaan · {fmt(rows[hover].prompt_tokens + rows[hover].completion_tokens)} token</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProvisioningForm({ has, onSaved }) {
+  const { toast } = useApp();
+  const [k, setK] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (has) return (
+    <button className="btn-ghost h-8 text-xs" onClick={async () => { await api.del("/api/settings/api-keys/openrouter_provisioning"); toast("Provisioning key dihapus", "success"); onSaved(); }}>
+      <Trash2 size={13} /> Hapus provisioning key
+    </button>
+  );
+  return (
+    <form className="flex flex-wrap gap-2" onSubmit={async (e) => {
+      e.preventDefault(); if (!k.trim()) return; setBusy(true);
+      try { await api.put("/api/settings/api-keys/openrouter_provisioning", { api_key: k.trim() }); setK(""); toast("Provisioning key tersimpan", "success"); onSaved(); }
+      catch (err) { toast(err.message, "error"); } finally { setBusy(false); }
+    }}>
+      <input className="input h-9 flex-1 min-w-[200px]" type="password" autoComplete="off" placeholder="Provisioning key OpenRouter (sk-or-v1-…)" value={k} onChange={(e) => setK(e.target.value)} />
+      <button className="btn-primary h-9" disabled={busy || !k.trim()}>{busy ? <Loader2 size={14} className="animate-spin" /> : <KeyRound size={14} />} Simpan</button>
+      <a className="text-xs text-accent inline-flex items-center gap-1 w-full" href="https://openrouter.ai/settings/provisioning-keys" target="_blank" rel="noopener noreferrer">Buat provisioning key di OpenRouter <ExternalLink size={11} /></a>
+    </form>
+  );
+}
+
+function OpenRouterLive() {
+  const { toast } = useApp();
+  const [d, setD] = useState(null);
+  const [paused, setPaused] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [tick, setTick] = useState(0);
+  const load = () => {
+    setLoading(true);
+    api.get("/api/settings/usage/live").then(setD).catch((e) => toast(e.message, "error")).finally(() => setLoading(false));
+  };
+  useEffect(load, [tick]);
+  useEffect(() => {
+    if (paused) return;
+    const t = setInterval(() => { if (!document.hidden) setTick((x) => x + 1); }, 10000);
+    return () => clearInterval(t);
+  }, [paused]);
+
+  if (!d) return <div className="card p-6 grid place-items-center"><Loader2 className="animate-spin text-mute" /></div>;
+  if (!d.connected) return <div className="card p-4 text-sm text-mute">{d.message}</div>;
+  const k = d.key, c = d.credits, a = d.activity, fm = k?.free_model_daily_requests;
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-medium flex items-center gap-2">
+          <span className={`h-2 w-2 rounded-full ${paused ? "bg-mute" : "bg-emerald-500 animate-pulse"}`} /> Live dari OpenRouter
+          <span className="text-xs text-mute font-normal">diperbarui {new Date(d.fetched_at).toLocaleTimeString("id-ID")}{paused ? " · dijeda" : " · tiap 10 detik"}</span>
+        </h2>
+        <div className="flex gap-1">
+          <button className="icon-btn h-8 w-8" onClick={() => setPaused((p) => !p)} aria-label={paused ? "Lanjutkan" : "Jeda"}>{paused ? <Play size={14} /> : <Pause size={14} />}</button>
+          <button className="icon-btn h-8 w-8" onClick={() => setTick((x) => x + 1)} aria-label="Muat ulang">{loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}</button>
+        </div>
+      </div>
+      {d.shared_server_key && <p className="text-xs text-mute card p-3">Kamu memakai API key bersama server, jadi saldo dan aktivitas akun OpenRouter tidak ditampilkan. Simpan API key OpenRouter milikmu di Settings.</p>}
+      {(k || c) && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <Stat icon={Coins} label="Saldo kredit" value={c ? usd(c.remaining) : "—"} sub={c ? `dibeli ${usd(c.total_credits)} · terpakai ${usd6(c.total_usage)}` : ""} />
+          <Stat icon={Zap} label="Hari ini (UTC)" value={usd6(k?.usage_daily)} sub={k?.byok_usage_daily ? `BYOK ${usd6(k.byok_usage_daily)}` : "pemakaian key ini"} />
+          <Stat icon={BarChart3} label="Minggu / bulan ini" value={usd6(k?.usage_weekly)} sub={`bulan ini ${usd6(k?.usage_monthly)}`} />
+          <Stat icon={MessageSquare} label="Request model gratis hari ini" value={fm ? `${fmt(fm.used)} / ${fmt(fm.limit)}` : "—"} sub={fm ? `sisa ${fmt(fm.remaining)}` : k?.is_free_tier ? "free tier" : ""} />
+        </div>
+      )}
+      {k && (
+        <p className="text-xs text-mute">Key <span className="font-mono">{k.label}</span> · total pemakaian {usd6(k.usage)}{k.limit != null ? ` · limit ${usd(k.limit)} (sisa ${usd6(k.limit_remaining)}${k.limit_reset ? `, reset ${k.limit_reset}` : ""})` : " · tanpa limit"}{k.is_free_tier ? " · free tier" : ""}</p>
+      )}
+      {!d.shared_server_key && (
+        <div className="card p-4 space-y-3">
+          <div className="flex items-center justify-between"><h3 className="text-sm font-medium">Activity OpenRouter (30 hari)</h3>
+            {a?.available && <span className="text-xs text-mute tabular-nums">{usd6(a.totals.usage)} · {fmt(a.totals.requests)} req · {fmt(a.totals.prompt_tokens + a.totals.completion_tokens)} token</span>}</div>
+          {a?.available ? (
+            <>
+              <CostBars rows={a.daily} />
+              <div className="grid lg:grid-cols-2 gap-4">
+                <div><p className="text-xs text-mute mb-2">Per model</p>
+                  <Bars rows={a.by_model.slice(0, 12).map((m) => ({ ...m, tokens: m.prompt_tokens + m.completion_tokens, cost_usd: m.usage }))} total={a.totals.prompt_tokens + a.totals.completion_tokens} label={(r) => r.model} /></div>
+                <div><p className="text-xs text-mute mb-2">Per provider</p>
+                  <Bars rows={a.by_provider.map((m) => ({ ...m, tokens: m.prompt_tokens + m.completion_tokens, cost_usd: m.usage }))} total={a.totals.prompt_tokens + a.totals.completion_tokens} label={(r) => r.provider} /></div>
+              </div>
+              <ProvisioningForm has={d.has_provisioning_key} onSaved={() => setTick((x) => x + 1)} />
+            </>
+          ) : (
+            <div className="space-y-2"><p className="text-xs text-mute">{a?.message}</p>
+              {a?.reason === "needs_provisioning_key" && <ProvisioningForm has={false} onSaved={() => setTick((x) => x + 1)} />}</div>
+          )}
+        </div>
+      )}
+      <div className="card p-4">
+        <h3 className="text-sm font-medium mb-1">Permintaan terakhir (data /generation OpenRouter)</h3>
+        <p className="text-[11px] text-mute mb-3">Biaya dan token native persis seperti di halaman Activity OpenRouter. Data baru bisa muncul beberapa detik setelah permintaan selesai.</p>
+        {!d.generations.length ? <p className="text-sm text-mute">Belum ada permintaan tercatat.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-mute text-left"><tr><th className="py-1.5 pr-3 font-normal">Waktu</th><th className="pr-3 font-normal">Fitur</th><th className="pr-3 font-normal">Model · provider</th><th className="pr-3 font-normal text-right">Token (in/out/reason)</th><th className="pr-3 font-normal text-right">Biaya</th><th className="font-normal text-right">Waktu gen.</th></tr></thead>
+              <tbody>
+                {d.generations.map((g) => {
+                  const o = g.openrouter;
+                  return (
+                    <tr key={g.generation_id} className="border-t border-line">
+                      <td className="py-1.5 pr-3 whitespace-nowrap">{new Date(o?.created_at || g.logged_at).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "medium" })}</td>
+                      <td className="pr-3 whitespace-nowrap">{PURPOSE[g.purpose] || g.purpose}</td>
+                      <td className="pr-3"><span className="font-mono">{o?.model || g.fallback_model}</span>{o?.provider_name && <span className="text-mute"> · {o.provider_name}</span>}</td>
+                      <td className="pr-3 text-right tabular-nums whitespace-nowrap">{o ? `${fmt(o.native_tokens_prompt ?? o.tokens_prompt)} / ${fmt(o.native_tokens_completion ?? o.tokens_completion)}${o.native_tokens_reasoning ? ` / ${fmt(o.native_tokens_reasoning)}` : ""}` : <span className="text-mute">menunggu…</span>}</td>
+                      <td className="pr-3 text-right tabular-nums">{o ? usd6(o.total_cost) : usd6(g.fallback_cost)}</td>
+                      <td className="text-right tabular-nums">{o?.generation_time != null ? `${(o.generation_time / 1000).toFixed(2)}s` : "—"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function UsagePage() {
   const { toast } = useApp();
   const [days, setDays] = useState(30);
@@ -107,7 +257,7 @@ export default function UsagePage() {
   };
   useEffect(load, [days]);
 
-  const p = d?.period, t = d?.totals, cr = d?.openrouter_credits;
+  const p = d?.period, t = d?.totals;
   const ptotal = Number(p?.total_tokens || 0);
   return (
     <div className="h-full overflow-y-auto">
@@ -115,13 +265,15 @@ export default function UsagePage() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2"><BarChart3 size={22} /> Usage Statistics</h1>
-            <p className="text-sm text-mute mt-1">Data nyata dari setiap permintaan AI kamu (token, biaya, model, fitur) yang tercatat di server.</p>
+            <p className="text-sm text-mute mt-1">Saldo, biaya, dan aktivitas diambil langsung dari OpenRouter secara real-time, ditambah riwayat per fitur DEPAI.</p>
           </div>
           <div className="flex items-center gap-1">
             {[7, 30, 90].map((n) => <button key={n} onClick={() => setDays(n)} className={`h-8 px-3 rounded-full text-xs ${days === n ? "bg-ink text-bg" : "text-mute hover:bg-panel"}`}>{n} hari</button>)}
             <button className="icon-btn h-8 w-8" onClick={load} aria-label="Muat ulang">{loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}</button>
           </div>
         </div>
+        <OpenRouterLive />
+        <h2 className="text-sm font-medium pt-2">Riwayat pemakaian di DEPAI</h2>
         {!d ? <div className="py-16 grid place-items-center"><Loader2 className="animate-spin text-mute" /></div> : (
           <>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -130,16 +282,6 @@ export default function UsagePage() {
               <Stat icon={Coins} label="Biaya" value={usd(p.cost_usd)} sub={`sepanjang waktu ${usd(t.cost_usd)}`} />
               <Stat icon={Clock} label="Rata-rata latensi" value={p.avg_latency_ms ? `${(p.avg_latency_ms / 1000).toFixed(1)} dtk` : "—"} sub="waktu respons model" />
             </div>
-            {cr && (
-              <div className="card p-4">
-                <div className="flex justify-between text-sm"><span className="font-medium">Kredit OpenRouter</span>
-                  <span className="tabular-nums text-mute">terpakai {usd(cr.total_usage)} dari {usd(cr.total_credits)}</span></div>
-                <div className="h-2 rounded-full bg-panel mt-2 overflow-hidden">
-                  <div className="h-full bg-accent" style={{ width: `${Math.min(100, (Number(cr.total_usage || 0) / Math.max(0.0001, Number(cr.total_credits || 0))) * 100)}%` }} />
-                </div>
-                <p className="text-xs text-mute mt-1.5">Sisa: {usd(Math.max(0, Number(cr.total_credits || 0) - Number(cr.total_usage || 0)))} · langsung dari API OpenRouter</p>
-              </div>
-            )}
             <div className="card p-4">
               <h2 className="text-sm font-medium mb-3">Token per hari</h2>
               <DailyChart rows={d.daily} days={days} />

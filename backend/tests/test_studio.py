@@ -74,3 +74,42 @@ def test_github_requires_token_for_repos(client, user):
     r = client.get("/api/github/repos")
     assert r.status_code == 400 and r.json()["error"]["code"] == "github_not_connected"
     assert client.get("/api/github/repo/bad name/x").status_code in (400, 404)
+
+
+def test_usage_live_from_openrouter(client, with_key):
+    from tests.conftest import stream_events
+    stream_events(client, {"message": "halo live", "model": "depai-v2"})
+    d = client.get("/api/settings/usage/live").json()
+    assert d["connected"] and not d["shared_server_key"]
+    assert d["key"]["usage_daily"] == 0.25 and d["credits"]["remaining"] == 8.5
+    assert d["activity"]["available"] is False and d["activity"]["reason"] == "needs_provisioning_key"
+    g = d["generations"][0]
+    assert g["generation_id"] == "gen-1" and g["openrouter"]["total_cost"] == 0.00042
+    # simpan provisioning key → Activity tersedia
+    assert client.put("/api/settings/api-keys/openrouter_provisioning", json={"api_key": "sk-or-v1-wrong"}).status_code == 400
+    assert client.put("/api/settings/api-keys/openrouter_provisioning", json={"api_key": "sk-or-v1-test-prov-key"}).status_code == 200
+    from app.api import settings_api
+    settings_api._ACT_CACHE.clear()
+    a = client.get("/api/settings/usage/live").json()["activity"]
+    assert a["available"] and a["totals"]["requests"] == 6 and a["totals"]["usage"] == 1.5
+    assert a["by_model"][0]["model"] == "anthropic/claude-sonnet-test" and a["daily"][0]["date"] == "2026-12-01"
+
+
+def test_depai_studio_build_and_iterate(client, with_key):
+    assert {k["kind"] for k in client.get("/api/studio/stacks").json()["kinds"]} == {"website", "telegram", "whatsapp", "api", "app"}
+    evs = _sse(client, "/api/studio/build", {"kind": "telegram", "stack": "python", "description": "Bot Telegram pengingat"})
+    proj = next(e for e in evs if e["type"] == "project")
+    built = next(e for e in evs if e["type"] == "built")
+    pid = built["project_id"]
+    assert proj["project_id"] == pid and {f["path"] for f in built["files"]} == {"bot.py", ".env.example", "README.md"}
+    assert built["run"] == {"install": "pip install -r requirements.txt", "start": "python3 bot.py"}
+    assert "bot jalan" in client.get(f"/api/projects/{pid}/file?path=bot.py").json()["content"]
+    assert any(b["id"] == pid and b["studio_kind"] == "telegram" for b in client.get("/api/studio/builds").json()["items"])
+    # iterasi: ubah + hapus file
+    evs = _sse(client, "/api/studio/build", {"project_id": pid, "instruction": "ganti versi"})
+    built = next(e for e in evs if e["type"] == "built")
+    assert {(f["path"], f["action"]) for f in built["files"]} == {("bot.py", "modify"), ("README.md", "delete")}
+    paths = [f["path"] for f in client.get(f"/api/projects/{pid}").json()["files"]]
+    assert "README.md" not in paths and "bot.py" in paths
+    r = client.post(f"/api/projects/{pid}/terminal", json={"command": "python3 bot.py"})
+    assert r.json()["stdout"].strip() == "v2"

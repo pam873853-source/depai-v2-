@@ -32,7 +32,34 @@ def _auth(authorization: str | None):
 
 @app.get("/api/v1/key")
 async def key(authorization: str | None = Header(None)):
-    return _auth(authorization) or {"data": {"label": "test", "limit": None, "usage": 1.5, "is_free_tier": False}}
+    return _auth(authorization) or {"data": {"label": "test", "limit": None, "usage": 1.5, "usage_daily": 0.25, "usage_weekly": 0.75,
+                                             "usage_monthly": 1.5, "limit_remaining": None, "is_free_tier": False,
+                                             "free_model_daily_requests": {"limit": 1000, "remaining": 990, "used": 10}}}
+
+
+PROV = "sk-or-v1-test-prov-key"
+
+
+@app.get("/api/v1/activity")
+async def activity(authorization: str | None = Header(None)):
+    if authorization != f"Bearer {PROV}":
+        return JSONResponse({"error": {"code": 403, "message": "Only provisioning keys can fetch activity"}}, status_code=403)
+    return {"data": [
+        {"date": "2026-12-01", "model": "openai/gpt-test-mini", "model_permaslug": "openai/gpt-test-mini", "endpoint_id": "e1",
+         "provider_name": "OpenAI", "usage": 0.5, "byok_usage_inference": 0, "requests": 4, "prompt_tokens": 400, "completion_tokens": 100,
+         "reasoning_tokens": 0},
+        {"date": "2026-12-01", "model": "anthropic/claude-sonnet-test", "model_permaslug": "anthropic/claude-sonnet-test", "endpoint_id": "e2",
+         "provider_name": "Anthropic", "usage": 1.0, "byok_usage_inference": 0, "requests": 2, "prompt_tokens": 300, "completion_tokens": 200,
+         "reasoning_tokens": 10}]}
+
+
+@app.get("/api/v1/generation")
+async def generation(id: str, authorization: str | None = Header(None)):
+    if (err := _auth(authorization)):
+        return err
+    return {"data": {"id": id, "model": "openai/gpt-test-mini", "provider_name": "OpenAI", "total_cost": 0.00042, "tokens_prompt": 42,
+                     "tokens_completion": 17, "native_tokens_prompt": 40, "native_tokens_completion": 17, "native_tokens_reasoning": 0,
+                     "latency": 120, "generation_time": 300, "finish_reason": "stop", "streamed": True, "created_at": "2026-12-02T10:00:00Z"}}
 
 
 @app.get("/api/v1/credits")
@@ -98,6 +125,12 @@ async def completions(request: Request, authorization: str | None = Header(None)
             text = f"Jawaban DEPAI untuk: {user[:60]}"
             if "PERMINTAAN PENGGUNA" in user:
                 text = 'Halaman dibuat.\n<file path="index.html">\n<!DOCTYPE html><html><body><h1>Kopi</h1></body></html>\n</file>\n<file path="style.css">\nh1{color:brown}\n</file>'
+            if "BUAT PROYEK BARU" in user:
+                text = ('Bot dibuat.\n<file path="bot.py">\nimport os\nprint("bot jalan", os.getenv("TELEGRAM_BOT_TOKEN"))\n</file>\n'
+                        '<file path=".env.example">\nTELEGRAM_BOT_TOKEN=\n</file>\n<file path="README.md">\n# Bot\n</file>\n'
+                        '<run install="pip install -r requirements.txt" start="python3 bot.py" />')
+            if "PERUBAHAN YANG DIMINTA" in user:
+                text = 'Diubah.\n<file path="bot.py">\nprint("v2")\n</file>\n<delete path="README.md" />'
             if user.startswith("TUGAS:"):
                 text = 'Bug: pembagian nol.\n<result lang="python">\ndef f(x):\n    return x or 0\n</result>'
             if "CODE_DEMO" in user:

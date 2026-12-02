@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
-import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, ShieldCheck, Sparkles, Trash2, User, Radio, Github, Wrench, AppWindow, Code2, BarChart3, BookOpen } from "lucide-react";
+import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, ShieldCheck, Sparkles, Trash2, User, Radio, Github, Wrench, AppWindow, Code2, BarChart3, BookOpen, Rocket } from "lucide-react";
 import { useMaintenance } from "../hooks/useMaintenance";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
@@ -53,8 +53,8 @@ export default function Sidebar({ onClose, onNewChat }) {
   const startDepai = (key) => { window.__depaiNextModel = key; newChat(); window.dispatchEvent(new CustomEvent("depai:model", { detail: key })); };
 
   return (
-    <aside className="h-full w-[272px] flex flex-col bg-bg border-r border-line">
-      <div className="flex items-center justify-between px-3 pt-3 pb-2">
+    <aside className="h-full w-[272px] flex flex-col bg-bg border-r border-line overflow-y-auto overscroll-contain">
+      <div className="sticky top-0 z-10 bg-bg flex items-center justify-between px-3 pt-3 pb-2">
         <button onClick={newChat} className="px-1 rounded-lg focus-visible:ring-2 focus-visible:ring-accent/40"><Wordmark /></button>
         <button className="icon-btn" onClick={onClose} aria-label="Tutup sidebar"><PanelLeftClose size={18} /></button>
       </div>
@@ -79,6 +79,7 @@ export default function Sidebar({ onClose, onNewChat }) {
         </button>
         <NavLink to="/projects" className={link} onClick={onClose}><FolderKanban size={17} /> Projects</NavLink>
         <NavLink to="/files" className={link} onClick={onClose}><Files size={17} /> Files</NavLink>
+        <NavLink to="/depai-studio" className={link} onClick={onClose}><Rocket size={17} className="text-accent" /> DEPAI Studio</NavLink>
         <NavLink to="/playground" className={link} onClick={onClose}><AppWindow size={17} /> AI Playground</NavLink>
         <NavLink to="/code-studio" className={link} onClick={onClose}><Code2 size={17} /> AI Code Studio</NavLink>
         <NavLink to="/github" className={link} onClick={onClose}><Github size={17} /> GitHub</NavLink>
@@ -87,7 +88,7 @@ export default function Sidebar({ onClose, onNewChat }) {
       </nav>
 
       <div className="mt-3 px-3 text-[11px] font-medium uppercase tracking-wider text-mute">Chat History</div>
-      <div className="flex-1 overflow-y-auto px-2 pb-2 mt-1">
+      <div className="flex-1 px-2 pb-2 mt-1">
         {groups.length === 0 && <p className="px-2.5 py-3 text-sm text-mute">{q ? "Tidak ada hasil." : "Belum ada percakapan."}</p>}
         {groups.map(([label, list]) => (
           <div key={label} className="mt-2">
@@ -111,7 +112,7 @@ export default function Sidebar({ onClose, onNewChat }) {
         ))}
       </div>
 
-      <div className="border-t border-line p-2 space-y-0.5">
+      <div className="mt-auto border-t border-line p-2 space-y-0.5">
         <NavLink to="/admin" end className={link} onClick={onClose}><ShieldCheck size={17} /> Owner / Admin</NavLink>
         {isAdmin && (
           <NavLink to="/admin/maintenance" className={link} onClick={onClose}>

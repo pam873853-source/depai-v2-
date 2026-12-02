@@ -20,6 +20,25 @@ DEPAI adalah asisten AI yang berjalan di atas **OpenRouter**. Semua fitur memaka
 - **Computer Mode**: aktifkan toggle *Computer* di atas kolom chat. Agent bisa menjalankan perintah di sandbox, membuat/mengedit file, clone/commit/push repo GitHub, dan menelusuri web. Log setiap langkah ditampilkan realtime.`,
   },
   {
+    id: "depai-studio", title: "DEPAI Studio", body: `
+Tempat khusus membuat proyek lengkap dengan AI. Buka dari sidebar → [DEPAI Studio](/depai-studio).
+
+| Jenis | Teknologi yang bisa dipilih |
+|---|---|
+| Website | HTML + CSS + JS, HTML + Tailwind |
+| Bot Telegram | Python (python-telegram-bot), Node.js (Telegraf) |
+| Bot WhatsApp | Node.js Baileys (scan QR), WhatsApp Cloud API resmi |
+| REST API | Python FastAPI, Node.js Express |
+| Aplikasi | Web app / PWA, Full-stack Express, Streamlit |
+
+1. Pilih jenis dan teknologi, jelaskan kebutuhanmu, lalu klik **Bangun dengan AI**. AI menulis semua file (kode, README, \`.env.example\`) langsung ke proyek baru.
+2. Di halaman proyek: edit file lalu **Simpan**, lihat **Preview** (website/aplikasi web), dan buka tab **Terminal**.
+3. Bot butuh token: klik **Buat .env dari .env.example**, isi token (mis. dari @BotFather), simpan.
+4. Klik perintah **install** lalu **start** untuk menjalankan proyek di sandbox server. Log proses tampil di terminal; **Hentikan** untuk mematikan.
+5. Tulis perubahan di **Kembangkan dengan AI** — AI membaca semua file lalu mengubah/menambah/menghapus file yang perlu.
+6. **ZIP** untuk download, **Workspace** untuk editor lengkap dengan riwayat perubahan & diff.`,
+  },
+  {
     id: "playground", title: "AI Playground", body: `
 Editor web (HTML, CSS, JavaScript) dengan **preview langsung**. Buka dari sidebar → [AI Playground](/playground).
 
@@ -61,11 +80,13 @@ Buka dari sidebar → [GitHub](/github).
   },
   {
     id: "usage", title: "Usage Statistics", body: `
-Buka dari sidebar → [Usage Statistics](/usage). Semua angka berasal dari tabel \`usage_logs\` yang mencatat **setiap** permintaan ke model (token prompt, token output, biaya USD dari OpenRouter, latensi, model, dan fitur yang memakainya).
+Buka dari sidebar → [Usage Statistics](/usage). Bagian **Live dari OpenRouter** diperbarui otomatis tiap 10 detik langsung dari API OpenRouter:
 
-- Pilih rentang 7 / 30 / 90 hari.
-- Grafik token per hari, rincian per fitur dan per model, serta 25 aktivitas terakhir.
-- **Kredit OpenRouter** dibaca langsung dari API OpenRouter memakai key kamu.`,
+- **Saldo kredit** (\`/api/v1/credits\`), pemakaian **hari ini / minggu / bulan** dan limit key, serta kuota request model gratis (\`/api/v1/key\`). Periode mengikuti zona UTC seperti di OpenRouter.
+- **Activity 30 hari** per hari, per model, dan per provider (\`/api/v1/activity\`) — angka sama persis dengan halaman Activity OpenRouter. Fitur ini butuh **provisioning key** OpenRouter (buat di openrouter.ai/settings/provisioning-keys lalu simpan di halaman Usage).
+- **Permintaan terakhir**: biaya dan token native persis tiap permintaan dari \`/api/v1/generation\`.
+
+Di bawahnya ada riwayat pemakaian DEPAI per fitur & model (7 / 30 / 90 hari).`,
   },
   {
     id: "hemat", title: "Tips hemat kredit", body: `
@@ -116,7 +137,7 @@ export default function DocsPage() {
           <div className="min-w-0 space-y-6">
             {query && guides.map((g) => <article key={g.id} className="card p-5"><h2 className="text-lg font-semibold mb-2">{g.title}</h2><Markdown text={g.body.trim()} /></article>)}
             {current && <article className="card p-5"><h2 className="text-lg font-semibold mb-2">{current.title}</h2><Markdown text={current.body.trim()} />
-              <p className="text-xs text-mute mt-4">Coba sekarang: <Link className="text-accent" to={{ playground: "/playground", studio: "/code-studio", github: "/github", usage: "/usage" }[current.id] || "/"}>buka fitur</Link></p></article>}
+              <p className="text-xs text-mute mt-4">Coba sekarang: <Link className="text-accent" to={{ "depai-studio": "/depai-studio", playground: "/playground", studio: "/code-studio", github: "/github", usage: "/usage" }[current.id] || "/"}>buka fitur</Link></p></article>}
             {(query || sec === "api") && (
               <section className="card p-5">
                 <h2 className="text-lg font-semibold">Referensi API</h2>

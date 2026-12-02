@@ -22,6 +22,7 @@ const CodeStudioPage = lazy(() => import("./pages/CodeStudioPage"));
 const GithubPage = lazy(() => import("./pages/GithubPage"));
 const UsagePage = lazy(() => import("./pages/UsagePage"));
 const DocsPage = lazy(() => import("./pages/DocsPage"));
+const DepaiStudioPage = lazy(() => import("./pages/DepaiStudioPage"));
 const lazyEl = (C) => <Suspense fallback={<div className="h-full grid place-items-center"><Logo className="h-8 w-8 animate-pulse" /></div>}><C /></Suspense>;
 
 export default function App() {
@@ -52,6 +53,7 @@ export default function App() {
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/projects/:id" element={<Suspense fallback={<div className="h-full grid place-items-center"><Logo className="h-8 w-8 animate-pulse" /></div>}><WorkspacePage /></Suspense>} />
             <Route path="/files" element={<FilesPage />} />
+            <Route path="/depai-studio" element={lazyEl(DepaiStudioPage)} />
             <Route path="/playground" element={lazyEl(PlaygroundPage)} />
             <Route path="/code-studio" element={lazyEl(CodeStudioPage)} />
             <Route path="/github" element={lazyEl(GithubPage)} />
