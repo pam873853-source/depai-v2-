@@ -25,6 +25,8 @@ const DocsPage = lazy(() => import("./pages/DocsPage"));
 const DepaiStudioPage = lazy(() => import("./pages/DepaiStudioPage"));
 const TerminalPage = lazy(() => import("./pages/TerminalPage"));
 const MemoryPage = lazy(() => import("./pages/MemoryPage"));
+const LandingPage = lazy(() => import("./pages/LandingPage"));
+const PublicDocsPage = lazy(() => import("./pages/PublicDocsPage"));
 const lazyEl = (C) => <Suspense fallback={<div className="h-full grid place-items-center"><Logo className="h-8 w-8 animate-pulse" /></div>}><C /></Suspense>;
 
 export default function App() {
@@ -46,7 +48,10 @@ export default function App() {
           <>
             <Route path="/login" element={<AuthPage mode="login" />} />
             <Route path="/register" element={<AuthPage mode="register" />} />
-            <Route path="*" element={<Navigate to="/login" replace />} />
+            <Route path="/" element={lazyEl(LandingPage)} />
+            <Route path="/docs" element={lazyEl(PublicDocsPage)} />
+            <Route path="/documentation" element={<Navigate to="/docs" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </>
         ) : (
           <Route element={<AppLayout />}>
@@ -63,6 +68,8 @@ export default function App() {
             <Route path="/memory" element={lazyEl(MemoryPage)} />
             <Route path="/usage" element={lazyEl(UsagePage)} />
             <Route path="/documentation" element={lazyEl(DocsPage)} />
+            <Route path="/docs" element={<Navigate to="/documentation" replace />} />
+            <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/models" element={<ModelsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/profile" element={<ProfilePage />} />

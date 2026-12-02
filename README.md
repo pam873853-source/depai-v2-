@@ -333,3 +333,7 @@ Keterbatasan jujur di Vercel (belum diuji di Vercel sungguhan; Vercel Services m
 - Filesystem hanya `/tmp` (otomatis dipakai bila env `VERCEL` ada) dan bersifat sementara: file upload, ZIP project, dan file hasil edit **tidak permanen**. Untuk penyimpanan permanen gunakan Render/Docker (disk `/data`) atau object storage.
 - Computer Mode / eksekusi perintah tidak cocok di serverless (tanpa Docker).
 - Streaming respons yang sangat panjang bisa terpotong oleh batas durasi fungsi.
+
+## DEPAI PHP SDK
+
+Folder [`php-sdk/`](php-sdk/) berisi kode PHP khusus DEPAI yang bisa memakai API key AI mana saja (ChatGPT, Claude, Gemini, DeepSeek, OpenRouter, Groq, Mistral, xAI) dengan deteksi otomatis. Termasuk halaman chat web, REST API, chat terminal, ingatan, dan streaming. Paket siap unduh tersedia di `/downloads/depai-php-sdk.zip` dan panduannya di halaman `/docs`.

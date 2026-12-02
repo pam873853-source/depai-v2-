@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import { Logo } from "../components/Logo";
@@ -29,6 +29,7 @@ export default function AuthPage({ mode }) {
   return (
     <div className="min-h-full flex flex-col items-center justify-center px-4 py-10">
       <div className="w-full max-w-[380px]">
+        <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-mute hover:text-ink mb-6"><ArrowLeft size={15} /> Kembali ke beranda</Link>
         <div className="flex flex-col items-center text-center mb-8">
           <Logo className="h-20 w-20" />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight">{isLogin ? "Masuk ke DEPAI" : "Buat akun DEPAI"}</h1>

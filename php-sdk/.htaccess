@@ -1,0 +1,4 @@
+<Files ~ "^(config\.php|bootstrap\.php|DepaiAI\.php|cli\.php)$">
+  Require all denied
+</Files>
+Options -Indexes

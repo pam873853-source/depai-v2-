@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { BookOpen, Loader2, Search } from "lucide-react";
 import Markdown from "../components/Markdown";
 import { api } from "../services/api";
@@ -89,6 +89,86 @@ Buka dari sidebar → [Usage Statistics](/usage). Bagian **Live dari OpenRouter*
 Di bawahnya ada riwayat pemakaian DEPAI per fitur & model (7 / 30 / 90 hari).`,
   },
   {
+    id: "memory", title: "DEPAI Memory", body: `
+DEPAI bisa **mengingat preferensi dan konteks proyekmu** antar-chat. Kelola dari sidebar → [Memory](/memory).
+
+- Ketik di chat: *ingat aku suka jawaban singkat* atau *ingat proyekku pakai Laravel 11*. DEPAI menyimpannya tanpa memakai token.
+- *lupakan soal Laravel* menghapus ingatan yang cocok.
+- Di halaman Memory kamu bisa menambah, mengedit, menyematkan, atau menghapus ingatan. Hanya ingatan yang relevan dengan pertanyaan yang dikirim ke AI, jadi tetap hemat token.`,
+  },
+  {
+    id: "terminal", title: "Terminal AI", body: `
+Shell **sungguhan** di sandbox server (bukan simulasi). Buka dari sidebar → [Terminal](/terminal).
+
+- Ketik perintah apa pun (\`ls\`, \`git clone\`, \`pip install\`, \`npm run dev\`); output tampil real-time termasuk warna dan program interaktif.
+- Minta AI: tulis kebutuhan di kolom AI, DEPAI mengusulkan perintah yang bisa kamu jalankan dengan satu klik.
+- Sesi tetap hidup selama tab terbuka; folder kerja tersimpan per akun.`,
+  },
+  {
+    id: "php", title: "PHP SDK", body: `
+**DEPAI PHP SDK** adalah kode PHP khusus DEPAI untuk dipasang di website atau hosting kamu sendiri. Bisa memakai **API key AI dari mana saja** — jenis key terdeteksi otomatis.
+
+[Download depai-php-sdk.zip](/downloads/depai-php-sdk.zip) · butuh PHP 7.4+ dengan ekstensi \`curl\`, tanpa Composer.
+
+| Provider | Awalan key | Model default |
+|---|---|---|
+| ChatGPT / OpenAI | \`sk-proj-…\` / \`sk-…\` | gpt-4o-mini |
+| Claude / Anthropic | \`sk-ant-…\` | claude-haiku-4-5 |
+| Gemini / Google | \`AIza…\` | gemini-2.5-flash |
+| DeepSeek | \`sk-\` + 32 hex | deepseek-chat |
+| OpenRouter | \`sk-or-…\` | openai/gpt-4o-mini |
+| Groq | \`gsk_…\` | llama-3.3-70b-versatile |
+| xAI (Grok) | \`xai-…\` | grok-3-mini |
+| Mistral | 32 karakter | mistral-small-latest |
+
+### Pasang
+
+\`\`\`bash
+unzip depai-php-sdk.zip && cd php-sdk
+cp config.example.php config.php   # isi api_key, atau:
+export DEPAI_API_KEY="sk-ant-xxxx"
+php -S localhost:8080               # buka http://localhost:8080
+\`\`\`
+
+Di cPanel/Apache cukup upload folder \`php-sdk\`. File \`.htaccess\` sudah melindungi \`config.php\` dan folder \`data/\`.
+
+### Contoh kode
+
+\`\`\`php
+<?php
+require 'DepaiAI.php';
+
+$ai = new DepaiAI('sk-ant-xxxx');                  // Claude (otomatis)
+$ai = new DepaiAI('AIza-xxxx', ['model' => 'gemini-2.5-pro']);
+$ai = new DepaiAI($key, ['provider' => 'deepseek']); // paksa provider
+
+$ai->remember('Nama pengguna Bos, suka jawaban singkat');
+echo $ai->chat('Halo, siapa namaku?');       // percakapan + ingatan
+echo $ai->ask('Apa itu REST API?');          // sekali tanya
+
+$ai->stream('Ceritakan sejarah Bali', function ($t) { echo $t; flush(); });
+
+try { $ai->chat('Halo'); }
+catch (DepaiAIException $e) { echo $e->getMessage(); }  // pesan bahasa Indonesia
+\`\`\`
+
+### REST API (api.php)
+
+\`\`\`bash
+curl -X POST https://domainkamu.com/php-sdk/api.php \\
+  -H "Content-Type: application/json" \\
+  -H "X-DEPAI-Key: kunci-akses-kamu" \\
+  -d '{"message": "Halo DEPAI", "session": "user-123"}'
+\`\`\`
+
+Hasil: \`{"ok": true, "reply": "...", "provider": "anthropic", "model": "...", "usage": {...}}\`. Field \`session\` menyimpan riwayat dan ingatan per pengguna. Isi \`access_key\` di config supaya API-mu tidak dipakai orang lain.
+
+### Isi paket
+
+- \`DepaiAI.php\` — library inti · \`index.php\` — halaman chat web (bisa tempel key langsung) · \`api.php\` — REST API · \`cli.php\` — chat di terminal (\`php cli.php\`).
+- Jangan taruh API key di JavaScript/frontend; simpan di \`config.php\` atau environment variable.`,
+  },
+  {
     id: "hemat", title: "Tips hemat kredit", body: `
 - Biarkan **mode hemat kredit** aktif (default): model gratis dipakai lebih dulu, output dibatasi, dan riwayat chat panjang diringkas otomatis.
 - Pecah permintaan besar menjadi beberapa langkah kecil.
@@ -99,11 +179,18 @@ Di bawahnya ada riwayat pemakaian DEPAI per fitur & model (7 / 30 / 90 hari).`,
 
 const MCOLOR = { GET: "text-sky-500", POST: "text-emerald-500", PUT: "text-amber-500", PATCH: "text-violet-500", DELETE: "text-red-500" };
 
-export default function DocsPage() {
+const FEATURE_LINK = { "depai-studio": "/depai-studio", playground: "/playground", studio: "/code-studio", github: "/github", usage: "/usage", memory: "/memory", terminal: "/terminal" };
+
+export default function DocsPage({ isPublic = false }) {
+  const [params] = useSearchParams();
   const [q, setQ] = useState("");
-  const [sec, setSec] = useState("mulai");
+  const [sec, setSec] = useState(() => {
+    const s = params.get("s");
+    return s && (s === "api" || GUIDES.some((g) => g.id === s)) ? s : "mulai";
+  });
   const [ref, setRef] = useState(null);
   const [err, setErr] = useState("");
+  useEffect(() => { document.querySelector(`[data-doc="${sec}"]`)?.scrollIntoView({ block: "nearest", inline: "center" }); }, [sec]);
   useEffect(() => { api.get("/api/docs/endpoints").then(setRef).catch((e) => setErr(e.message)); }, []);
 
   const query = q.trim().toLowerCase();
@@ -115,7 +202,7 @@ export default function DocsPage() {
   const current = query ? null : GUIDES.find((g) => g.id === sec);
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className={isPublic ? "" : "h-full overflow-y-auto"}>
       <div className="max-w-5xl mx-auto px-4 py-6">
         <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
           <div>
@@ -128,16 +215,18 @@ export default function DocsPage() {
           </div>
         </div>
         <div className="grid md:grid-cols-[200px_minmax(0,1fr)] gap-6">
-          <nav className="flex md:flex-col gap-1 overflow-x-auto md:sticky md:top-0 self-start">
+          <nav className={`flex md:flex-col gap-1 overflow-x-auto md:sticky self-start ${isPublic ? "md:top-20" : "md:top-0"}`}>
             {GUIDES.map((g) => (
-              <button key={g.id} onClick={() => { setQ(""); setSec(g.id); }} className={`shrink-0 text-left h-8 px-3 rounded-lg text-sm ${!query && sec === g.id ? "bg-panel text-ink" : "text-mute hover:text-ink hover:bg-panel"}`}>{g.title}</button>
+              <button key={g.id} data-doc={g.id} onClick={() => { setQ(""); setSec(g.id); }} className={`shrink-0 text-left h-8 px-3 rounded-lg text-sm ${!query && sec === g.id ? "bg-panel text-ink" : "text-mute hover:text-ink hover:bg-panel"}`}>{g.title}</button>
             ))}
-            <button onClick={() => { setQ(""); setSec("api"); }} className={`shrink-0 text-left h-8 px-3 rounded-lg text-sm ${!query && sec === "api" ? "bg-panel text-ink" : "text-mute hover:text-ink hover:bg-panel"}`}>Referensi API</button>
+            <button data-doc="api" onClick={() => { setQ(""); setSec("api"); }} className={`shrink-0 text-left h-8 px-3 rounded-lg text-sm ${!query && sec === "api" ? "bg-panel text-ink" : "text-mute hover:text-ink hover:bg-panel"}`}>Referensi API</button>
           </nav>
           <div className="min-w-0 space-y-6">
             {query && guides.map((g) => <article key={g.id} className="card p-5"><h2 className="text-lg font-semibold mb-2">{g.title}</h2><Markdown text={g.body.trim()} /></article>)}
             {current && <article className="card p-5"><h2 className="text-lg font-semibold mb-2">{current.title}</h2><Markdown text={current.body.trim()} />
-              <p className="text-xs text-mute mt-4">Coba sekarang: <Link className="text-accent" to={{ "depai-studio": "/depai-studio", playground: "/playground", studio: "/code-studio", github: "/github", usage: "/usage" }[current.id] || "/"}>buka fitur</Link></p></article>}
+              {current.id === "php"
+                ? <p className="text-xs text-mute mt-4"><a className="text-accent" href="/downloads/depai-php-sdk.zip" download>Download PHP SDK</a></p>
+                : <p className="text-xs text-mute mt-4">Coba sekarang: <Link className="text-accent" to={isPublic ? "/login" : (FEATURE_LINK[current.id] || "/")}>{isPublic ? "masuk untuk membuka fitur" : "buka fitur"}</Link></p>}</article>}
             {(query || sec === "api") && (
               <section className="card p-5">
                 <h2 className="text-lg font-semibold">Referensi API</h2>
