@@ -27,17 +27,21 @@ async def _user_secret(user_id, provider: str) -> str:
     return decrypt_secret(row["encrypted_key"]) if row else ""
 
 
-async def _tavily(key: str, q: str, n: int) -> list[dict]:
+async def _tavily(key: str, q: str, n: int, news: bool = False) -> list[dict]:
+    body = {"api_key": key, "query": q, "max_results": n, "search_depth": "advanced" if news else "basic"}
+    if news:
+        body.update(topic="news", days=365)
     async with httpx.AsyncClient(timeout=30) as c:
-        r = await c.post("https://api.tavily.com/search", json={"api_key": key, "query": q, "max_results": n, "search_depth": "basic"})
+        r = await c.post("https://api.tavily.com/search", json=body)
     r.raise_for_status()
     return [{"title": x.get("title", ""), "url": x["url"], "snippet": x.get("content", "")[:600],
              "published": x.get("published_date")} for x in r.json().get("results", [])]
 
 
-async def _brave(key: str, q: str, n: int) -> list[dict]:
+async def _brave(key: str, q: str, n: int, news: bool = False) -> list[dict]:
+    params = {"q": q, "count": n}
     async with httpx.AsyncClient(timeout=30) as c:
-        r = await c.get("https://api.search.brave.com/res/v1/web/search", params={"q": q, "count": n},
+        r = await c.get("https://api.search.brave.com/res/v1/web/search", params=params,
                         headers={"X-Subscription-Token": key, "Accept": "application/json"})
     r.raise_for_status()
     return [{"title": x.get("title", ""), "url": x["url"], "snippet": re.sub("<[^>]+>", "", x.get("description", "")),
@@ -52,7 +56,7 @@ async def _searxng(base: str, q: str, n: int) -> list[dict]:
             for x in r.json().get("results", [])[:n]]
 
 
-async def _openrouter_web(user_id, q: str, n: int) -> list[dict]:
+async def _openrouter_web(user_id, q: str, n: int, news: bool = False) -> list[dict]:
     key = await openrouter.get_user_key(user_id)
     model = settings.search_fallback_model
     if not model:
@@ -63,7 +67,8 @@ async def _openrouter_web(user_id, q: str, n: int) -> list[dict]:
     data = await openrouter.chat(key, {
         "model": model, "max_tokens": 600,
         "plugins": [{"id": "web", "max_results": n}],
-        "messages": [{"role": "user", "content": f"Cari di web dan ringkas temuan untuk: {q}"}],
+        "messages": [{"role": "user", "content": (f"Cari BERITA TERBARU di web (utamakan media berita terpercaya & tanggal terbaru) dan ringkas temuan untuk: {q}"
+                                                   if news else f"Cari di web dan ringkas temuan untuk: {q}")}],
     })
     msg = (data.get("choices") or [{}])[0].get("message", {})
     out, seen = [], set()
@@ -76,7 +81,7 @@ async def _openrouter_web(user_id, q: str, n: int) -> list[dict]:
     return out[:n]
 
 
-async def web_search(user_id, query: str, n: int = 5) -> dict:
+async def web_search(user_id, query: str, n: int = 5, news: bool = False) -> dict:
     q = query.strip()[:400]
     if not q:
         raise DepaiError("Query pencarian kosong")
@@ -84,13 +89,13 @@ async def web_search(user_id, query: str, n: int = 5) -> dict:
     providers = []
     tav = settings.tavily_api_key or await _user_secret(user_id, "tavily")
     if tav:
-        providers.append(("tavily", lambda: _tavily(tav, q, n)))
+        providers.append(("tavily", lambda: _tavily(tav, q, n, news)))
     brv = settings.brave_api_key or await _user_secret(user_id, "brave")
     if brv:
-        providers.append(("brave", lambda: _brave(brv, q, n)))
+        providers.append(("brave", lambda: _brave(brv, q, n, news)))
     if settings.searxng_url:
         providers.append(("searxng", lambda: _searxng(settings.searxng_url, q, n)))
-    providers.append(("openrouter-web", lambda: _openrouter_web(user_id, q, n)))
+    providers.append(("openrouter-web", lambda: _openrouter_web(user_id, q, n, news)))
     for name, fn in providers:
         try:
             results = await fn()

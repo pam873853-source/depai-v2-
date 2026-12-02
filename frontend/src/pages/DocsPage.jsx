@@ -18,6 +18,7 @@ DEPAI adalah asisten AI yang berjalan di atas **OpenRouter**. Semua fitur memaka
   {
     id: "chat", title: "Chat & Computer Mode", body: `
 - **Chat**: tanya apa saja, unggah file/gambar, dan jawab dengan suara. Opsi chat (titik tiga di header): Ganti nama, Sematkan, Hapus chat.
+- **Tahu segalanya**: tanya berita terkini, kasus yang lagi viral (mis. di TikTok), harga, atau jadwal — DEPAI otomatis mencari di web dan menjawab dengan sumber [1][2], tanpa perlu menyalakan Search. Tanya sains & alam semesta (planet, tata surya, bintang, galaksi, black hole) untuk penjelasan lengkap dengan tabel dan fakta.
 - **Telepon**: tombol telepon di header membuka panggilan suara — bicara langsung dan DEPAI menjawab dengan suara perempuan yang natural.
 - **Computer Mode**: aktifkan toggle *Computer* di atas kolom chat. Agent bisa menjalankan perintah di sandbox, membuat/mengedit file, clone/commit/push repo GitHub, dan menelusuri web. Log setiap langkah ditampilkan realtime.`,
   },

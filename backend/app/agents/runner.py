@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator
 
 import anyio
 
-from app.agents.profiles import COMPUTER_ADDENDUM, LITE_PROMPTS, SEARCH_ADDENDUM, VOICE_ADDENDUM
+from app.agents.profiles import PROFILES, COMPUTER_ADDENDUM, LITE_PROMPTS, SEARCH_ADDENDUM, VOICE_ADDENDUM
 from app.core.config import settings
 from app.core.errors import DepaiError
 from app.core.logging import log
@@ -26,7 +26,7 @@ from app.services import files as files_svc
 from app.services import models as model_svc
 from app.services import images as images_svc
 from app.services import memory as memory_svc
-from app.services import credit_saver, openrouter, search, token_saver, workspace
+from app.services import credit_saver, knowledge, openrouter, search, token_saver, workspace
 from app.tools.registry import TOOLS, ToolContext, ToolResult, schemas
 
 STOP_FLAGS: set[str] = set()
@@ -287,13 +287,21 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         voice = bool(req.get("voice")) and mode != "computer"
         # Chat super hemat: prompt sistem ringkas (±120 token) untuk chat biasa; Computer Mode tetap prompt lengkap.
         lite = token_saver.lite_chat(mode, resolved.model_key)
-        short = lite and not voice and token_saver.is_light_message(text, attachments)
+        # DEPAI tahu segalanya: berita/viral/kasus terkini → cari di web otomatis; sains & alam semesta → jawaban lengkap.
+        auto_web = (mode == "normal" and not attachments and settings.auto_web_search
+                    and knowledge.needs_web(text))
+        deep = mode != "computer" and not voice and knowledge.needs_detail(text)
+        short = lite and not voice and not auto_web and not deep and token_saver.is_light_message(text, attachments)
         if lite:
             sys_parts = [LITE_PROMPTS[resolved.model_key], f"Tanggal: {datetime.now(timezone.utc):%Y-%m-%d}."]
         else:
             sys_parts = [resolved.system_prompt, f"Tanggal hari ini (UTC): {now}."]
         if mode == "search":
             sys_parts.append(SEARCH_ADDENDUM)
+        if auto_web or (mode == "search" and knowledge.needs_web(text)):
+            sys_parts.append(knowledge.NEWS_ADDENDUM)
+        if deep:
+            sys_parts.append(knowledge.DETAIL_ADDENDUM)
         if mode == "computer":
             sys_parts.append(COMPUTER_ADDENDUM)
         if voice:
@@ -313,11 +321,14 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         att_text, att_images = await ctx_svc.attachment_blocks(user_id, [a for a in attachments if a.get("category") != "archive"] + archives, allow_img)
 
         # ---------- search mode: pencarian nyata sebelum menjawab
-        if mode == "search":
-            ev = {"id": uuid.uuid4().hex[:10], "name": "web_search", "label": "Mencari di web", "args": {"query": text[:200]}, "status": "running"}
+        if mode == "search" or auto_web:
+            is_news = knowledge.needs_web(text)
+            q = knowledge.news_query(text) if auto_web else text
+            ev = {"id": uuid.uuid4().hex[:10], "name": "web_search", "label": "Mencari berita terkini di web" if is_news else "Mencari di web",
+                  "args": {"query": q[:200]}, "status": "running"}
             yield {"type": "tool_start", **ev}
             try:
-                sr = await search.web_search(user_id, text, int(us["search_results_count"]))
+                sr = await search.web_search(user_id, q, max(int(us["search_results_count"]), 6 if is_news else 0), news=is_news)
                 ev.update(status="success", output=f"{len(sr['results'])} hasil dari {sr['provider']}")
                 yield {"type": "tool_end", **ev}
                 events.append(ev)
@@ -355,6 +366,10 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
             out_tokens = min(out_tokens, settings.voice_call_max_tokens)
         elif short:  # obrolan/pertanyaan ringan → jawaban singkat (target ±90 token)
             out_tokens = min(out_tokens, settings.chat_short_max_output)
+        elif deep or auto_web:  # penjelasan lengkap / rangkuman berita: beri ruang jawaban lebih panjang
+            prof = PROFILES.get(resolved.model_key)
+            top = ((resolved.meta or {}).get("top_provider") or {}).get("max_completion_tokens") or (prof.max_output_tokens if prof else out_tokens)
+            out_tokens = max(out_tokens, min(settings.knowledge_max_output, int(top)))
         budget = min(int(us["max_context_tokens"]), int(window * 0.75) - out_tokens)
         hist_budget = max(0 if lite else 1500, budget - ctx_svc.est_tokens(system) - ctx_svc.est_tokens(att_text) - ctx_svc.est_tokens(text))
         hist_budget = token_saver.history_budget(hist_budget)

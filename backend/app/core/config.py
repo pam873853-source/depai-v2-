@@ -99,6 +99,10 @@ class Settings:
     # Chat super hemat: prompt sistem ringkas (±120 token) + batas jawaban untuk obrolan ringan
     chat_lite_prompt: bool = field(default_factory=lambda: _bool("CHAT_LITE_PROMPT", True))
     chat_short_max_output: int = field(default_factory=lambda: _int("CHAT_SHORT_MAX_OUTPUT", 140))
+    # DEPAI tahu segalanya: pencarian web otomatis untuk berita/viral/kasus terkini (tanpa harus Search Mode)
+    auto_web_search: bool = field(default_factory=lambda: _bool("AUTO_WEB_SEARCH", True))
+    # Batas token jawaban untuk penjelasan mendalam (sains/astronomi) & rangkuman berita
+    knowledge_max_output: int = field(default_factory=lambda: _int("KNOWLEDGE_MAX_OUTPUT", 3000))
     memory_block_chars_lite: int = field(default_factory=lambda: _int("MEMORY_BLOCK_CHARS_LITE", 300))
     memory_enabled: bool = field(default_factory=lambda: _bool("DEPAI_MEMORY", True))
     terminal_timeout: int = field(default_factory=lambda: _int("TERMINAL_TIMEOUT", 900))

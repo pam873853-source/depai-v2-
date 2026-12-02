@@ -139,3 +139,15 @@ def test_voice_call_mode_streams(client, with_key):
     evs = stream_events(client, {"message": "Halo, apa kabar?", "model": "depai-v2", "voice": True})
     assert evs[-1]["type"] == "done" and evs[-1]["status"] == "complete"
     assert "".join(e["content"] for e in evs if e["type"] == "token")
+
+
+def test_normal_mode_auto_searches_news(client, with_key):
+    evs = stream_events(client, {"message": "berita viral tiktok kasus pembulian terbaru", "model": "depai-v2", "mode": "normal"})
+    starts = [e["name"] for e in evs if e["type"] == "tool_start"]
+    assert starts[:1] == ["web_search"]
+    assert any(e["type"] == "sources" for e in evs) or any(e["type"] == "tool_end" and e["name"] == "web_search" for e in evs)
+
+
+def test_normal_mode_greeting_does_not_search(client, with_key):
+    evs = stream_events(client, {"message": "apa kabar?", "model": "depai-v2", "mode": "normal"})
+    assert not [e for e in evs if e["type"] == "tool_start" and e["name"] == "web_search"]
