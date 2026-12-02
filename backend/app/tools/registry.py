@@ -44,7 +44,9 @@ class ToolResult:
     data: dict = field(default_factory=dict)
     exit_code: int | None = None
 
-    def for_model(self, limit: int = 12000) -> str:
+    def for_model(self, limit: int | None = None) -> str:
+        from app.core.config import settings
+        limit = limit or settings.tool_output_chars
         s = self.output if self.ok else f"ERROR: {self.output}"
         return s if len(s) <= limit else s[:limit] + f"\n…[dipotong {len(s) - limit} karakter]"
 

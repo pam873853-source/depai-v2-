@@ -43,7 +43,7 @@ WORKSPACE_ROOT = Path(os.getenv("AGENT_WORKSPACE_ROOT", "/tmp/workspace")).resol
 DEFAULT_REPO_URL = os.getenv("AGENT_DEFAULT_REPO_URL", "https://github.com/pam873853-source/depai-v2-")
 MAX_STEPS = int(os.getenv("AGENT_MAX_STEPS", "20"))
 SHELL_TIMEOUT = int(os.getenv("AGENT_SHELL_TIMEOUT", "60"))
-MAX_TOOL_OUTPUT = 12_000
+MAX_TOOL_OUTPUT = int(os.getenv("TOOL_OUTPUT_CHARS", "8000"))  # hemat token: output tool dipotong
 MAX_READ_BYTES = 200_000
 MAX_WRITE_BYTES = 2_000_000
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next", ".cache"}
@@ -170,7 +170,9 @@ Aturan kerja:
 4. Setelah perubahan selesai dan ada repo GitHub, panggil git_commit_push SEKALI dengan pesan commit yang jelas.
    Push selalu ke repo yang SAMA. JANGAN pernah membuat repo baru.
 5. Jangan pernah menampilkan, meminta, atau menulis token/secret ke file.
-6. Bekerja efisien: maksimal {max_steps} langkah. Panggil beberapa tool sekaligus bila tidak saling bergantung.
+6. Bekerja efisien & hemat token: maksimal {max_steps} langkah. Panggil beberapa tool sekaligus bila tidak saling bergantung.
+   Baca hanya file yang relevan, pakai `run_shell` dengan grep/sed/head untuk melihat potongan file besar, dan jangan
+   menampilkan ulang isi file di ringkasan akhir.
 7. Jika tugas selesai, balas TANPA memanggil tool dengan ringkasan singkat (Bahasa Indonesia): apa yang diubah dan hasilnya.
 
 Workspace aktif: {workspace}

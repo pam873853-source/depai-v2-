@@ -126,8 +126,9 @@ def test_long_conversation_summarized(client, with_key):
     evs = stream_events(client, {"message": "A" * 3000, "model": "depai-v2"})
     cid = evs[0]["conversation_id"]
     for _ in range(3):
-        stream_events(client, {"conversation_id": cid, "message": "B" * 3000, "model": "depai-v2"})
-    evs = stream_events(client, {"conversation_id": cid, "message": "ringkas", "model": "depai-v2"})
+        evs += stream_events(client, {"conversation_id": cid, "message": "B" * 3000, "model": "depai-v2"})
+    evs += stream_events(client, {"conversation_id": cid, "message": "ringkas", "model": "depai-v2"})
+    # ringkasan dibuat berkelompok (hemat token), bukan di setiap pesan
     assert any(e["type"] == "tool_start" and e["name"] == "context_summarizer" for e in evs)
     conv = client.get(f"/api/conversations/{cid}").json()["conversation"]
     assert conv["summary"].startswith("RINGKASAN")

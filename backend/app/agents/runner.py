@@ -16,6 +16,7 @@ from typing import Any, AsyncIterator
 import anyio
 
 from app.agents.profiles import COMPUTER_ADDENDUM, SEARCH_ADDENDUM
+from app.core.config import settings
 from app.core.errors import DepaiError
 from app.core.logging import log
 from app.database import db
@@ -24,7 +25,7 @@ from app.services import context as ctx_svc
 from app.services import files as files_svc
 from app.services import models as model_svc
 from app.services import images as images_svc
-from app.services import openrouter, search, workspace
+from app.services import openrouter, search, token_saver, workspace
 from app.tools.registry import TOOLS, ToolContext, ToolResult, schemas
 
 STOP_FLAGS: set[str] = set()
@@ -255,8 +256,9 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
             raise _ImageDone()
 
         # ---------- system prompt & konteks
-        now = datetime.now(timezone.utc).strftime("%A, %d %B %Y %H:%M UTC")
-        sys_parts = [resolved.system_prompt, f"Tanggal & waktu sekarang: {now}."]
+        # Hanya tanggal (bukan jam/menit) agar awal prompt stabil & bisa di-cache provider (hemat token).
+        now = datetime.now(timezone.utc).strftime("%A, %d %B %Y")
+        sys_parts = [resolved.system_prompt, f"Tanggal hari ini (UTC): {now}."]
         if mode == "search":
             sys_parts.append(SEARCH_ADDENDUM)
         if mode == "computer":
@@ -279,14 +281,14 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
                 ev2 = {"id": uuid.uuid4().hex[:10], "name": "webpage_reader", "label": "Membaca halaman sumber",
                        "args": {"urls": [r["url"] for r in sr["results"][:3]]}, "status": "running"}
                 yield {"type": "tool_start", **ev2}
-                pages = await asyncio.gather(*[asyncio.wait_for(search.read_webpage(r["url"], 5000), 20) for r in sr["results"][:3]],
+                pages = await asyncio.gather(*[asyncio.wait_for(search.read_webpage(r["url"], settings.search_page_chars + 500), 20) for r in sr["results"][:3]],
                                              return_exceptions=True)
                 read_ok = 0
                 for i, r in enumerate(sr["results"]):
                     item = {"index": i + 1, "title": r["title"], "url": r["url"], "snippet": r["snippet"], "published": r.get("published")}
                     if i < len(pages) and isinstance(pages[i], dict):
                         item["published"] = item["published"] or pages[i].get("published")
-                        item["excerpt"] = pages[i]["text"][:4000]
+                        item["excerpt"] = pages[i]["text"][:settings.search_page_chars]
                         read_ok += 1
                     sources.append(item)
                 ev2.update(status="success", output=f"{read_ok} dari {min(3, len(sr['results']))} halaman berhasil dibaca")
@@ -308,13 +310,15 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         out_tokens = model_svc.clamp_output_tokens(resolved)
         budget = min(int(us["max_context_tokens"]), int(window * 0.75) - out_tokens)
         hist_budget = max(1500, budget - ctx_svc.est_tokens(system) - ctx_svc.est_tokens(att_text) - ctx_svc.est_tokens(text))
+        hist_budget = token_saver.history_budget(hist_budget)
         history, dropped = await ctx_svc.history_messages(conv, hist_budget, exclude_id=um["id"])
+        history = token_saver.slim_history(history)
         summary = conv.get("summary")
-        if dropped and us["auto_summarize"]:
+        if token_saver.should_summarize(dropped) and us["auto_summarize"]:
             ev = {"id": uuid.uuid4().hex[:10], "name": "context_summarizer", "label": "Merangkum percakapan panjang",
                   "args": {"messages": len(dropped)}, "status": "running"}
             yield {"type": "tool_start", **ev}
-            summary = await ctx_svc.summarize(user_id, conv, dropped, api_key, resolved.model_id)
+            summary = await ctx_svc.summarize(user_id, conv, dropped, api_key, await token_saver.summary_model(resolved.model_id))
             ev.update(status="success" if summary else "error", output="Ringkasan diperbarui" if summary else "Gagal merangkum")
             yield {"type": "tool_end", **ev}
             events.append(ev)
@@ -329,6 +333,7 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         params: dict = {"model": resolved.model_id, "max_tokens": out_tokens}
         if openrouter.supports(resolved.meta, "temperature"):
             params["temperature"] = resolved.temperature
+        params.update(token_saver.reasoning_params(resolved.model_key, resolved.meta))
 
         # ---------- loop (normal/search = 1 langkah; computer = multi-langkah dengan tools)
         use_tools = mode == "computer"
@@ -340,7 +345,9 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
             if am_id in STOP_FLAGS:
                 status = "stopped"
                 break
-            payload = {**params, "messages": msgs}
+            if use_tools:
+                token_saver.compact_agent_messages(msgs)
+            payload = {**params, "messages": token_saver.apply_prompt_cache(msgs, resolved.model_id)}
             if use_tools:
                 payload["tools"] = schemas()
                 payload["tool_choice"] = "auto"

@@ -140,7 +140,7 @@ class AgentRunIn(BaseModel):
 def get_agent_llm():
     """Factory LLM untuk agent — memakai provider OpenRouter + resolusi model DEPAI yang sama dengan chat."""
     from app.agents.runner import ensure_settings
-    from app.services import models as model_svc, openrouter
+    from app.services import models as model_svc, openrouter, token_saver
 
     async def factory(user: dict, model_key: str | None):
         user_settings = await ensure_settings(user["id"])
@@ -148,8 +148,12 @@ def get_agent_llm():
         api_key = await openrouter.get_user_key(user["id"])
 
         async def llm(messages: list[dict], tools: list[dict]) -> dict:
-            payload = {"model": resolved.model_id, "messages": messages, "tools": tools, "tool_choice": "auto",
-                       "temperature": min(resolved.temperature, 0.4), "max_tokens": model_svc.clamp_output_tokens(resolved)}
+            # Hemat token: padatkan hasil/argumen tool lama + prompt caching + batasi reasoning.
+            token_saver.compact_agent_messages(messages)
+            payload = {"model": resolved.model_id, "messages": token_saver.apply_prompt_cache(messages, resolved.model_id),
+                       "tools": tools, "tool_choice": "auto",
+                       "temperature": min(resolved.temperature, 0.4), "max_tokens": model_svc.clamp_output_tokens(resolved),
+                       **token_saver.reasoning_params(resolved.model_key, resolved.meta)}
             data = await openrouter.chat(api_key, payload)
             choices = data.get("choices") or []
             if not choices:

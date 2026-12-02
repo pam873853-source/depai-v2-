@@ -1,6 +1,7 @@
 """Context management: token budgeting, ringkasan percakapan, lampiran, dan konteks project."""
 from __future__ import annotations
 
+from app.core.config import settings
 from app.core.logging import log
 from app.database import db
 from app.services import files as files_svc
@@ -50,7 +51,7 @@ async def project_context(project_id) -> str:
         return ""
     return (f"KONTEKS PROJECT AKTIF: {proj['name']} ({proj['file_count']} file, sumber: {proj['source']})\n"
             f"Deskripsi: {proj['description']}\nBahasa: {proj['languages']}\nStruktur (working copy):\n"
-            f"{workspace.tree_text(project_id, 250)}")
+            f"{workspace.tree_text(project_id, settings.project_tree_entries)}")
 
 
 async def history_messages(conv: dict, budget_tokens: int, exclude_id=None) -> tuple[list[dict], list[dict]]:
@@ -80,13 +81,13 @@ async def history_messages(conv: dict, budget_tokens: int, exclude_id=None) -> t
 async def summarize(user_id, conv: dict, dropped: list[dict], api_key: str, model_id: str) -> str | None:
     if not dropped:
         return conv.get("summary")
-    transcript = "\n".join(f"{r['role'].upper()}: {r['content'][:4000]}" for r in dropped)[-60000:]
+    transcript = "\n".join(f"{r['role'].upper()}: {r['content'][:1500]}" for r in dropped)[-24000:]
     prev = conv.get("summary") or ""
     prompt = ("Perbarui ringkasan percakapan berikut. Pertahankan: tujuan pengguna, keputusan, instruksi penting, "
-              "nama file/project, teknologi, dan pekerjaan yang belum selesai. Maksimal 400 kata.\n\n"
+              "nama file/project, teknologi, dan pekerjaan yang belum selesai. Tulis padat dalam poin-poin, maksimal 250 kata.\n\n"
               f"RINGKASAN SEBELUMNYA:\n{prev or '(belum ada)'}\n\nPESAN BARU UNTUK DIRANGKUM:\n{transcript}")
     try:
-        data = await openrouter.chat(api_key, {"model": model_id, "max_tokens": 800, "temperature": 0.2,
+        data = await openrouter.chat(api_key, {"model": model_id, "max_tokens": 600, "temperature": 0.2,
                                                "messages": [{"role": "user", "content": prompt}]})
         summary = data["choices"][0]["message"]["content"].strip()
         u = data.get("usage") or {}

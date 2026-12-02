@@ -1,0 +1,57 @@
+import json
+
+from app.services import token_saver as ts
+
+
+def test_prompt_cache_claude_marks_system_and_last_user():
+    msgs = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "a"},
+            {"role": "assistant", "content": "b"}, {"role": "user", "content": "c"}]
+    out = ts.apply_prompt_cache(msgs, "anthropic/claude-sonnet-4")
+    assert out[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert out[3]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert out[1]["content"] == "a" and msgs[0]["content"] == "SYS"  # list asli tidak berubah
+
+
+def test_prompt_cache_skips_auto_cached_providers():
+    msgs = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "x"}]
+    assert ts.apply_prompt_cache(msgs, "openai/gpt-5-mini") is msgs
+    g = ts.apply_prompt_cache(msgs, "google/gemini-2.5-flash")
+    assert "cache_control" in g[0]["content"][0] and g[1]["content"] == "x"
+
+
+def test_slim_history_keeps_recent_full():
+    hist = [{"role": "assistant", "content": "X" * 10000} for _ in range(6)]
+    out = ts.slim_history(hist)
+    assert all(len(h["content"]) < 4000 and ts.MARK in h["content"] for h in out[:2])
+    assert all(h["content"] == "X" * 10000 for h in out[2:])
+
+
+def test_compact_agent_messages_idempotent():
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+    for i in range(8):
+        msgs.append({"role": "assistant", "content": None, "tool_calls": [
+            {"id": f"c{i}", "type": "function", "function": {"name": "file_writer", "arguments": json.dumps({"path": "a.py", "content": "Z" * 5000})}}]})
+        msgs.append({"role": "tool", "tool_call_id": f"c{i}", "content": "R" * 5000})
+    before = sum(len(json.dumps(m)) for m in msgs)
+    ts.compact_agent_messages(msgs)
+    once = json.dumps(msgs)
+    ts.compact_agent_messages(msgs)
+    assert json.dumps(msgs) == once
+    assert len(once) < before / 2
+    tools = [m for m in msgs if m["role"] == "tool"]
+    assert all(len(t["content"]) < 1000 for t in tools[:4]) and all(t["content"] == "R" * 5000 for t in tools[4:])
+    args = json.loads(msgs[2]["tool_calls"][0]["function"]["arguments"])
+    assert args["path"] == "a.py" and ts.MARK in args["content"]
+
+
+def test_should_summarize_batches():
+    assert not ts.should_summarize([])
+    assert not ts.should_summarize([{"content": "hai"}])
+    assert ts.should_summarize([{"content": "x" * 5000}])
+
+
+def test_reasoning_params_only_for_profiles():
+    meta = {"supported_parameters": ["reasoning"]}
+    assert ts.reasoning_params("depai-v2", meta) == {"reasoning": {"effort": "low"}}
+    assert ts.reasoning_params("openai/gpt-5", meta) == {}
+    assert ts.reasoning_params("depai-v2", {"supported_parameters": []}) == {}
