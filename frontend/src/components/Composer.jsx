@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, Globe, Image as ImageIcon, Loader2, Mic, MicOff, Monitor, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, ChevronRight, FileText, Globe, Image as ImageIcon, Loader2, Mic, MicOff, Monitor, Paperclip, Square, X } from "lucide-react";
 import { api, formatBytes } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import ModelSelector from "./ModelSelector";
 
 const SR = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 
-export default function Composer({ onSend, onStop, streaming, model, setModel, mode, setMode, conversationId, projectId, autoFocus, placeholder, seed, agentMode }) {
+export default function Composer({ onSend, onStop, streaming, model, setModel, mode, setMode, conversationId, projectId, autoFocus, placeholder, seed, agentMode, actions = [] }) {
   const { toast } = useApp();
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]); // {local id, name, size, status, file}
@@ -14,6 +14,15 @@ export default function Composer({ onSend, onStop, streaming, model, setModel, m
   const ta = useRef(null);
   const input = useRef(null);
   const rec = useRef(null);
+  const [menu, setMenu] = useState(false);   // menu ikon lampiran (file + aksi cepat)
+  const menuRef = useRef(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) setMenu(false); };
+    const esc = (e) => { if (e.key === "Escape") setMenu(false); };
+    document.addEventListener("pointerdown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", esc); };
+  }, [menu]);
 
   useEffect(() => {
     if (!ta.current) return;
@@ -109,7 +118,29 @@ export default function Composer({ onSend, onStop, streaming, model, setModel, m
         <div className="flex items-center gap-1 px-2 pb-2 pt-1">
           <input ref={input} type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
           {!agentMode && <>
-          <button className="icon-btn" title="Tambah file" aria-label="Tambah file" onClick={() => input.current?.click()}><Paperclip size={18} /></button>
+          <div ref={menuRef} className="relative">
+            <button className={`icon-btn ${menu ? "bg-panel text-ink" : ""}`} title="Lampiran & aksi cepat" aria-label="Lampiran & aksi cepat" aria-haspopup="menu" aria-expanded={menu}
+              onClick={() => (actions.length ? setMenu((o) => !o) : input.current?.click())}><Paperclip size={18} /></button>
+            {menu && (
+              <div role="menu" className="absolute bottom-full left-0 mb-2 z-40 w-[min(18rem,calc(100vw-2rem))] rounded-2xl border border-line bg-elev shadow-composer p-1.5 animate-[menuIn_.14s_ease-out]">
+                <button role="menuitem" className="w-full flex items-center gap-3 rounded-xl px-3 h-11 text-sm text-left hover:bg-panel"
+                  onClick={() => { setMenu(false); input.current?.click(); }}>
+                  <span className="h-8 w-8 rounded-lg bg-panel grid place-items-center shrink-0"><Paperclip size={16} /></span>
+                  <span className="flex-1 min-w-0"><span className="block font-medium">Tambah file</span><span className="block text-[11px] text-mute">Gambar, dokumen, kode, atau ZIP</span></span>
+                </button>
+                <div className="my-1 h-px bg-line" />
+                <p className="px-3 pt-1 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-mute">Mulai cepat</p>
+                {actions.map((a) => (
+                  <button key={a.title} role="menuitem" className="w-full flex items-center gap-3 rounded-xl px-3 h-10 text-sm text-left hover:bg-panel group"
+                    onClick={() => { setMenu(false); a.onSelect(); }}>
+                    <a.icon size={16} className="text-accent shrink-0" />
+                    <span className="flex-1 truncate">{a.title}</span>
+                    <ChevronRight size={14} className="text-mute opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <button className={`h-8 inline-flex items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${mode === "search" ? "bg-accent-soft text-accent" : "text-mute hover:text-ink hover:bg-panel"}`}
             aria-pressed={mode === "search"} title="Search Mode" onClick={() => setMode(mode === "search" ? "normal" : "search")}>
             <Globe size={16} /><span className="hidden sm:inline">Search</span></button>

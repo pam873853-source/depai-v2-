@@ -276,7 +276,8 @@ export default function ChatPage() {
     <>
       <ModeToggle value={chatMode} onChange={setChatMode} disabled={streaming || agentBusy} />
       <Composer onSend={send} onStop={stop} streaming={streaming || agentBusy} model={model} setModel={setModel} mode={mode} setMode={setMode}
-        conversationId={convId} projectId={projectId} autoFocus seed={seed} agentMode={computer} />
+        conversationId={convId} projectId={projectId} autoFocus seed={seed} agentMode={computer}
+        actions={SUGGESTIONS.map((s) => ({ icon: s.icon, title: s.title, onSelect: () => { if (s.mode) setMode(s.mode); setSeed({ text: s.text, pickFile: s.pickFile, n: Date.now() }); } }))} />
       <GithubAccessModal open={!!ghAsk} repo={ghAsk?.repo} serverToken={ghAsk?.serverToken} onClose={() => setGhAsk(null)}
         onContinue={() => { const p = ghAsk?.prompt; setGhAsk(null); if (p) runAgent(p); }} />
     </>
@@ -351,14 +352,6 @@ export default function ChatPage() {
             </div>
             {projectId && <p className="text-xs text-center text-mute mb-2">Chat ini terhubung ke project workspace.</p>}
             {composer}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-5">
-              {SUGGESTIONS.map((s) => (
-                <button key={s.title} onClick={() => { if (s.mode) setMode(s.mode); setSeed({ text: s.text, pickFile: s.pickFile, n: Date.now() }); }}
-                  className="flex items-center gap-2.5 rounded-xl border border-line bg-elev px-3 py-2.5 text-left text-sm hover:bg-panel transition-colors">
-                  <s.icon size={16} className="text-accent shrink-0" /><span className="truncate">{s.title}</span>
-                </button>
-              ))}
-            </div>
           </motion.div>
         </div>
       </div>
