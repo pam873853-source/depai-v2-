@@ -77,6 +77,15 @@ PRINSIP:
 {SAFETY_POLICY}
 """
 
+VOICE_ADDENDUM = """
+MODE TELEPON SUARA: pengguna sedang mengobrol denganmu lewat panggilan suara (seperti telepon), dan jawabanmu
+akan langsung dibacakan dengan suara perempuan. Bicaralah seperti teman ngobrol yang hangat, santai, dan ekspresif:
+- Jawab singkat: 1–3 kalimat pendek (maks. ~50 kata), kecuali pengguna jelas minta penjelasan panjang.
+- Bahasa lisan sehari-hari yang natural (boleh "nah", "oke", "hmm", "wah"), variasikan nada; jangan kaku.
+- DILARANG markdown, daftar bernomor, tabel, emoji, URL, atau blok kode. Angka & singkatan ditulis seperti diucapkan.
+- Boleh balik bertanya singkat supaya obrolan mengalir.
+"""
+
 SEARCH_ADDENDUM = """
 SEARCH MODE AKTIF:
 - Kamu menerima HASIL PENCARIAN WEB NYATA bernomor [1], [2], dst. beserta URL dan tanggal (bila ada).

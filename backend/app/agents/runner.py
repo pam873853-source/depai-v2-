@@ -15,7 +15,7 @@ from typing import Any, AsyncIterator
 
 import anyio
 
-from app.agents.profiles import COMPUTER_ADDENDUM, SEARCH_ADDENDUM
+from app.agents.profiles import COMPUTER_ADDENDUM, SEARCH_ADDENDUM, VOICE_ADDENDUM
 from app.core.config import settings
 from app.core.errors import DepaiError
 from app.core.logging import log
@@ -25,7 +25,7 @@ from app.services import context as ctx_svc
 from app.services import files as files_svc
 from app.services import models as model_svc
 from app.services import images as images_svc
-from app.services import openrouter, search, token_saver, workspace
+from app.services import credit_saver, openrouter, search, token_saver, workspace
 from app.tools.registry import TOOLS, ToolContext, ToolResult, schemas
 
 STOP_FLAGS: set[str] = set()
@@ -263,6 +263,9 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
             sys_parts.append(SEARCH_ADDENDUM)
         if mode == "computer":
             sys_parts.append(COMPUTER_ADDENDUM)
+        voice = bool(req.get("voice")) and mode != "computer"
+        if voice:
+            sys_parts.append(VOICE_ADDENDUM)
         if project_id:
             sys_parts.append(await ctx_svc.project_context(project_id))
 
@@ -308,6 +311,8 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         system = "\n\n".join(p for p in sys_parts if p)
         window = model_svc.context_window(resolved)
         out_tokens = model_svc.clamp_output_tokens(resolved)
+        if voice:
+            out_tokens = min(out_tokens, settings.voice_call_max_tokens)
         budget = min(int(us["max_context_tokens"]), int(window * 0.75) - out_tokens)
         hist_budget = max(1500, budget - ctx_svc.est_tokens(system) - ctx_svc.est_tokens(att_text) - ctx_svc.est_tokens(text))
         hist_budget = token_saver.history_budget(hist_budget)
@@ -333,7 +338,8 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         params: dict = {"model": resolved.model_id, "max_tokens": out_tokens}
         if openrouter.supports(resolved.meta, "temperature"):
             params["temperature"] = resolved.temperature
-        params.update(token_saver.reasoning_params(resolved.model_key, resolved.meta))
+        if not voice:  # telepon suara butuh balasan cepat → tanpa reasoning
+            params.update(token_saver.reasoning_params(resolved.model_key, resolved.meta))
 
         # ---------- loop (normal/search = 1 langkah; computer = multi-langkah dengan tools)
         use_tools = mode == "computer"
@@ -341,6 +347,7 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
             raise DepaiError(f"Model {resolved.model_id} tidak mendukung tool calling sehingga Computer Mode tidak bisa dijalankan. "
                              "Pilih DEPAI V2.0 atau model lain yang mendukung tools.", code="tools_unsupported")
         max_steps = resolved.agent_max_steps if use_tools else 1
+        models_chain = await model_svc.fallback_chain(resolved, need_tools=use_tools)
         for step in range(max_steps):
             if am_id in STOP_FLAGS:
                 status = "stopped"
@@ -355,10 +362,19 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
             step_text: list[str] = []
             t0 = time.monotonic()
             finish = None
-            async for chunk in openrouter.chat_stream(api_key, payload):
+            async for chunk in credit_saver.stream(openrouter, api_key, payload, models_chain):
                 if am_id in STOP_FLAGS:
                     status = "stopped"
                     break
+                if "_depai_model" in chunk:  # hemat kredit: pindah ke model gratis/termurah
+                    models_chain = models_chain[models_chain.index(chunk["_depai_model"]):]
+                    params["model"] = chunk["_depai_model"]
+                    params.pop("reasoning", None)
+                    await db.execute("UPDATE messages SET model_id=%s WHERE id=%s", chunk["_depai_model"], am_id)
+                    why = {"insufficient_credits": "kredit OpenRouter habis", "rate_limit": "batas rate limit",
+                           }.get(chunk.get("_reason"), "model utama sedang tidak tersedia")
+                    yield {"type": "notice", "message": f"Hemat kredit: {why}, otomatis pindah ke model {chunk['_depai_model']}."}
+                    continue
                 if chunk.get("usage"):
                     u = chunk["usage"]
                     usage_tot["prompt_tokens"] += u.get("prompt_tokens") or 0

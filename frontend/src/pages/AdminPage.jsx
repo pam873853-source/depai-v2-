@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, ExternalLink, Github, Globe, Loader2, LogOut, Radio, RefreshCw, ShieldCheck, Wrench } from "lucide-react";
+import { ChevronRight, ExternalLink, Eye, EyeOff, Github, Globe, Loader2, LogOut, Radio, RefreshCw, ShieldCheck, Wrench } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
@@ -30,7 +30,7 @@ function Links({ links }) {
 
 // Username & password admin disimpan di localStorage (sesuai permintaan owner) dan dikirim lewat header.
 import { adminHeaders, loadAdmin, saveAdmin } from "../services/adminAuth";
-import { useMaintenance } from "../hooks/useMaintenance";
+import { refreshMaintenance, useMaintenance } from "../hooks/useMaintenance";
 
 const fmt = (d) => (d ? new Date(d).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "-");
 
@@ -40,7 +40,24 @@ export default function AdminPage() {
   const [admin, setAdmin] = useState(null); // null = cek, false = belum login
   const [form, setForm] = useState({ username: "", password: "" });
   const [busy, setBusy] = useState(false);
+  const [showPw, setShowPw] = useState(false);
+  const [mtBusy, setMtBusy] = useState(false);
   const [data, setData] = useState(null);
+
+  // Maintenance langsung dari panel admin (khusus admin: server memverifikasi header admin)
+  const toggleMaintenance = async () => {
+    const enabled = !mt.enabled;
+    if (enabled && !window.confirm("Aktifkan maintenance? Semua pengguna lain langsung tidak bisa memakai DEPAI V2.")) return;
+    setMtBusy(true);
+    try {
+      await api.put("/api/admin/maintenance", { enabled, message: mt.message || null }, { headers: adminHeaders(loadAdmin()) });
+      await refreshMaintenance();
+      toast(enabled ? "Maintenance AKTIF — hanya admin yang bisa mengakses DEPAI V2" : "Maintenance dimatikan — DEPAI V2 kembali normal", "success");
+    } catch (e) {
+      if (e.status === 401) { saveAdmin(null); setAdmin(false); }
+      toast(e.message, "error");
+    } finally { setMtBusy(false); }
+  };
 
   const load = () => api.get("/api/admin/overview", { headers: adminHeaders(loadAdmin()) }).then(setData)
     .catch((e) => { if (e.status === 401) { saveAdmin(null); setAdmin(false); } else toast(e.message, "error"); });
@@ -66,7 +83,13 @@ export default function AdminPage() {
             <div><label className="label">Username</label>
               <input className="input" autoComplete="username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required /></div>
             <div><label className="label">Password</label>
-              <input className="input" type="password" autoComplete="current-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required /></div>
+              <div className="relative">
+                <input className="input pr-11" type={showPw ? "text" : "password"} autoComplete="current-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
+                <button type="button" className="absolute right-1 top-1/2 -translate-y-1/2 icon-btn h-8 w-8" onClick={() => setShowPw((v) => !v)}
+                  aria-label={showPw ? "Sembunyikan password" : "Lihat password"} title={showPw ? "Sembunyikan password" : "Lihat password"} aria-pressed={showPw}>
+                  {showPw ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div></div>
             <button className="btn-primary w-full justify-center" disabled={busy}>{busy && <Loader2 size={14} className="animate-spin" />} Masuk sebagai admin</button>
           </form>
           <Links />
@@ -91,15 +114,25 @@ export default function AdminPage() {
           </div>
         </div>
 
-        <Link to="/admin/maintenance" className={`card p-4 flex items-center gap-3 hover:border-accent transition-colors ${mt.enabled ? "border-amber-500/60" : ""}`}>
-          <span className="h-9 w-9 shrink-0 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 grid place-items-center"><Wrench size={18} /></span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium">Maintenance</span>
-            <span className="block text-xs text-mute">{mt.enabled ? "AKTIF — hanya kamu yang bisa mengakses DEPAI V2" : "Nonaktif — DEPAI V2 online untuk semua pengguna"}</span>
-          </span>
-          <span className={`h-2.5 w-2.5 rounded-full ${mt.enabled ? "bg-amber-500 animate-pulse" : "bg-emerald-500"}`} />
-          <ChevronRight size={16} className="text-mute" />
-        </Link>
+        <div className={`card p-4 space-y-3 ${mt.enabled ? "border-amber-500/60" : ""}`}>
+          <div className="flex items-center gap-3">
+            <span className="h-9 w-9 shrink-0 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 grid place-items-center"><Wrench size={18} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">Mode maintenance</span>
+              <span className="block text-xs text-mute">Khusus admin</span>
+            </span>
+            <button type="button" role="switch" aria-checked={mt.enabled} aria-label="Mode maintenance" disabled={mtBusy} onClick={toggleMaintenance}
+              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${mt.enabled ? "bg-amber-500" : "bg-line"}`}>
+              <span className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-white shadow grid place-items-center transition-transform ${mt.enabled ? "translate-x-5" : ""}`}>
+                {mtBusy && <Loader2 size={12} className="animate-spin text-mute" />}
+              </span>
+            </button>
+          </div>
+          <div className="flex items-end justify-between gap-3">
+            <p className="text-xs text-mute">{mt.enabled ? "AKTIF — pengguna lain melihat halaman maintenance, hanya admin yang bisa masuk." : "Nonaktif — DEPAI V2 online untuk semua pengguna."}</p>
+            <Link to="/admin/maintenance" className="shrink-0 h-8 px-2.5 rounded-lg text-xs text-mute hover:text-ink hover:bg-panel inline-flex items-center gap-1">Atur pesan <ChevronRight size={14} /></Link>
+          </div>
+        </div>
 
         <Links links={data?.links} />
 

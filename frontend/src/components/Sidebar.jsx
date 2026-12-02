@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, ShieldCheck, Sparkles, Trash2, User, Radio, Github, Wrench } from "lucide-react";
 import { useMaintenance } from "../hooks/useMaintenance";
@@ -92,16 +93,13 @@ export default function Sidebar({ onClose, onNewChat }) {
                   {c.is_pinned && <Pin size={12} className="inline mr-1.5 text-accent" />}{c.title}
                 </button>
                 <button className="absolute right-1 icon-btn h-7 w-7 opacity-100 md:opacity-0 group-hover:opacity-100 focus:opacity-100" aria-label="Opsi chat"
-                  onClick={() => setMenu(menu === c.id ? null : c.id)}><MoreHorizontal size={16} /></button>
-                {menu === c.id && (
-                  <div className="absolute right-1 top-9 z-20 card shadow-composer p-1 w-40" onMouseLeave={() => setMenu(null)}>
-                    <button className="w-full flex items-center gap-2 px-2.5 h-8 text-sm rounded-md hover:bg-panel" onClick={() => { setRenaming(c); setMenu(null); }}><Pencil size={14} /> Ganti nama</button>
-                    <button className="w-full flex items-center gap-2 px-2.5 h-8 text-sm rounded-md hover:bg-panel"
-                      onClick={async () => { await api.patch(`/api/conversations/${c.id}`, { is_pinned: !c.is_pinned }); setMenu(null); refreshConversations(); }}>
-                      <Pin size={14} /> {c.is_pinned ? "Lepas sematan" : "Sematkan"}</button>
-                    <button className="w-full flex items-center gap-2 px-2.5 h-8 text-sm rounded-md hover:bg-panel text-danger" onClick={() => { setDeleting(c); setMenu(null); }}><Trash2 size={14} /> Hapus</button>
-                  </div>
-                )}
+                  onClick={(e) => {
+                    if (menu?.c.id === c.id) { setMenu(null); return; }
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const h = 124; // tinggi menu (3 item)
+                    const top = r.bottom + h + 8 > window.innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4;
+                    setMenu({ c, top, left: Math.max(8, Math.min(r.right - 176, window.innerWidth - 184)) });
+                  }}><MoreHorizontal size={16} /></button>
               </div>
             ))}
           </div>
@@ -135,6 +133,18 @@ export default function Sidebar({ onClose, onNewChat }) {
         </div>
       </div>
 
+      {menu && createPortal(
+        // dirender di <body> supaya menu tidak terpotong oleh area scroll riwayat chat
+        <div className="fixed inset-0 z-[60]" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }}>
+          <div role="menu" className="fixed card shadow-composer p-1 w-44" style={{ top: menu.top, left: menu.left }} onClick={(e) => e.stopPropagation()}>
+            <button role="menuitem" className="w-full flex items-center gap-2 px-2.5 h-9 text-sm rounded-md hover:bg-panel" onClick={() => { setRenaming(menu.c); setMenu(null); }}><Pencil size={14} /> Ganti nama</button>
+            <button role="menuitem" className="w-full flex items-center gap-2 px-2.5 h-9 text-sm rounded-md hover:bg-panel"
+              onClick={async () => { const c = menu.c; setMenu(null); await api.patch(`/api/conversations/${c.id}`, { is_pinned: !c.is_pinned }); refreshConversations(); }}>
+              <Pin size={14} /> {menu.c.is_pinned ? "Lepas sematan" : "Sematkan"}</button>
+            <div className="my-1 border-t border-line" />
+            <button role="menuitem" className="w-full flex items-center gap-2 px-2.5 h-9 text-sm rounded-md hover:bg-danger/10 text-danger" onClick={() => { setDeleting(menu.c); setMenu(null); }}><Trash2 size={14} /> Hapus chat</button>
+          </div>
+        </div>, document.body)}
       <PromptDialog open={!!renaming} title="Ganti nama chat" label="Judul" initial={renaming?.title || ""}
         onClose={() => setRenaming(null)}
         onSubmit={async (title) => { await api.patch(`/api/conversations/${renaming.id}`, { title }); refreshConversations(); toast("Nama chat diperbarui", "success"); }} />

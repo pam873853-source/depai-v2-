@@ -133,3 +133,9 @@ def test_long_conversation_summarized(client, with_key):
     conv = client.get(f"/api/conversations/{cid}").json()["conversation"]
     assert conv["summary"].startswith("RINGKASAN")
     client.patch("/api/settings", json={"max_context_tokens": 24000})
+
+
+def test_voice_call_mode_streams(client, with_key):
+    evs = stream_events(client, {"message": "Halo, apa kabar?", "model": "depai-v2", "voice": True})
+    assert evs[-1]["type"] == "done" and evs[-1]["status"] == "complete"
+    assert "".join(e["content"] for e in evs if e["type"] == "token")

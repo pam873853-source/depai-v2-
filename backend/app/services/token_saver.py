@@ -90,6 +90,8 @@ def slim_history(history: list[dict]) -> list[dict]:
 
 def history_budget(budget_tokens: int) -> int:
     cap = settings.chat_history_max_tokens
+    if settings.credit_saver:
+        cap = min(cap, settings.credit_saver_history_tokens)
     return min(budget_tokens, cap) if cap > 0 else budget_tokens
 
 
@@ -147,7 +149,13 @@ async def summary_model(default_model_id: str) -> str:
     try:
         from app.agents.profiles import PROFILES, auto_base_model
         from app.services import openrouter
-        cheap = auto_base_model(PROFILES["depai-v2"], await openrouter.list_models())
+        models = await openrouter.list_models()
+        if settings.credit_saver:
+            from app.services import credit_saver
+            free = credit_saver.free_models(models, need_tools=False)
+            if free:
+                return free[0]
+        cheap = auto_base_model(PROFILES["depai-v2"], models)
         return cheap or default_model_id
     except Exception:  # jangan pernah menggagalkan chat karena pemilihan model ringkasan
         return default_model_id
@@ -158,6 +166,8 @@ def reasoning_params(model_key: str, meta: dict | None) -> dict:
         return {}
     effort = {"depai-v2": settings.reasoning_effort_v2, "depai-v2.0": settings.reasoning_effort_v20}.get(model_key)
     effort = (effort or "").strip().lower()
+    if settings.credit_saver and effort in ("medium", "high"):
+        effort = "low"  # reasoning panjang = token output mahal
     if effort in ("minimal", "low", "medium", "high"):
         return {"reasoning": {"effort": effort}}
     return {}

@@ -85,6 +85,14 @@ class Settings:
     search_page_chars: int = field(default_factory=lambda: _int("SEARCH_PAGE_CHARS", 2500))
     reasoning_effort_v2: str = field(default_factory=lambda: os.getenv("REASONING_EFFORT_V2", "low"))
     reasoning_effort_v20: str = field(default_factory=lambda: os.getenv("REASONING_EFFORT_V20", "medium"))
+    # Hemat kredit OpenRouter (lihat app/services/credit_saver.py)
+    credit_saver: bool = field(default_factory=lambda: _bool("CREDIT_SAVER", True))
+    credit_saver_prefer_free: bool = field(default_factory=lambda: _bool("CREDIT_SAVER_PREFER_FREE", True))
+    credit_saver_max_output_v2: int = field(default_factory=lambda: _int("CREDIT_SAVER_MAX_OUTPUT_V2", 1500))
+    credit_saver_max_output_v20: int = field(default_factory=lambda: _int("CREDIT_SAVER_MAX_OUTPUT_V20", 4000))
+    credit_saver_agent_steps: int = field(default_factory=lambda: _int("CREDIT_SAVER_AGENT_STEPS", 12))
+    credit_saver_history_tokens: int = field(default_factory=lambda: _int("CREDIT_SAVER_HISTORY_TOKENS", 3000))
+    voice_call_max_tokens: int = field(default_factory=lambda: _int("VOICE_CALL_MAX_TOKENS", 260))
     app_port: int = field(default_factory=lambda: _int("PORT", 8000))
 
     @property

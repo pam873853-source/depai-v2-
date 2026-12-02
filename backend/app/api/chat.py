@@ -24,6 +24,7 @@ class ChatIn(BaseModel):
     project_id: str | None = None
     regenerate: bool = False
     edit_message_id: str | None = None
+    voice: bool = False  # mode telepon suara: jawaban singkat & natural untuk dibacakan
 
 
 @router.post("/stream")

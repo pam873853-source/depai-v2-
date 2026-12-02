@@ -47,7 +47,9 @@ def friendly_error(status: int, body: str) -> ProviderError:
     code, text, retry = mapping.get(status, ("provider_error", f"Error dari OpenRouter ({status}). {msg}".strip(), status >= 500))
     if status == 400 and ("context" in msg.lower() or "token" in msg.lower()):
         code, text = "token_limit", f"Konteks melebihi batas token model. {msg}"
-    return ProviderError(text, code=code, retryable=retry)
+    err = ProviderError(text, code=code, retryable=retry)
+    err.raw = msg  # pesan asli provider (mis. "can only afford N tokens") untuk penghemat kredit
+    return err
 
 
 async def get_user_key(user_id) -> str:

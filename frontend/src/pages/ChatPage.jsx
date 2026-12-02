@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Bot, Bug, FileArchive, Globe, ImagePlus, LayoutTemplate, Loader2 } from "lucide-react";
+import { Bot, Bug, FileArchive, Globe, ImagePlus, LayoutTemplate, Loader2, MoreHorizontal, Pencil, Phone, Pin, Trash2 } from "lucide-react";
 import Composer from "../components/Composer";
 import Message from "../components/Message";
 import { Logo } from "../components/Logo";
@@ -11,6 +12,8 @@ import { getChatMode, loadAgentSettings, setChatModeStored } from "../services/a
 import { GithubAccessModal, fetchGithubStatus } from "../components/GithubConnect";
 import { loadVoiceSettings, speak, stopSpeaking } from "../services/tts";
 import { useApp } from "../hooks/useApp";
+import VoiceCall, { voiceCallSupported } from "../components/VoiceCall";
+import { ConfirmDialog, PromptDialog } from "../components/Modal";
 
 const GREETING = {
   id: "Halo! Saya DEPAI.\n\nAsisten AI pribadi yang siap membantu kamu membuat, mengembangkan, menganalisis, dan menyelesaikan berbagai pekerjaan digital.\n\nMau kita buat sesuatu hari ini?",
@@ -55,6 +58,13 @@ export default function ChatPage() {
   const scroller = useRef(null);
   const stick = useRef(true);
   const [lang, setLang] = useState("id");
+  const [calling, setCalling] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [optMenu, setOptMenu] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [slot, setSlot] = useState(null);
+  useEffect(() => { setSlot(document.getElementById("header-slot")); }, []);
 
   // model default dari settings
   useEffect(() => {
@@ -88,7 +98,7 @@ export default function ChatPage() {
     }).catch((e) => { toast(e.message, "error"); nav("/", { replace: true }); }).finally(() => alive && setLoading(false));
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeId, chatKey, projectId]);
+  }, [routeId, chatKey, projectId, reloadKey]);
 
   // autoscroll
   useEffect(() => {
@@ -122,6 +132,9 @@ export default function ChatPage() {
             skipLoad.current = newConv;
             nav(`/c/${newConv}`, { replace: true });
             refreshConversations();
+          }
+          if (ev.type === "start" && ev.conversation_id) {
+            setConv((c) => (c && c.id === ev.conversation_id ? c : { id: ev.conversation_id, title: ev.title || "Chat baru", is_pinned: false, project_id: ev.project_id }));
           }
           if (ev.type === "start") {
             patchAsst((m) => ({ ...m, id: ev.assistant_message_id, model_name: ev.model_name, model_id: ev.model_id, mode: ev.mode }));
@@ -256,11 +269,63 @@ export default function ChatPage() {
     </>
   );
 
+  // ---------- telepon suara & opsi chat (di header atas)
+  const startCall = () => {
+    if (!voiceCallSupported()) { toast("Browser ini belum mendukung telepon suara. Coba pakai Google Chrome.", "error"); return; }
+    stopSpeaking(); setCalling(true);
+  };
+  const endCall = (cid) => {
+    setCalling(false);
+    refreshConversations();
+    if (cid && cid !== routeId) nav(`/c/${cid}`); // percakapan telepon tersimpan sebagai chat biasa
+    else if (cid) setReloadKey((k) => k + 1);
+  };
+  const header = slot && createPortal(
+    <div className="flex items-center gap-1 ml-1">
+      {!computer && (
+        <button className="h-8 px-2.5 rounded-full inline-flex items-center gap-1.5 text-sm text-mute hover:text-ink hover:bg-panel transition-colors"
+          onClick={startCall} disabled={streaming} title="Telepon DEPAI (ngobrol pakai suara)" aria-label="Telepon DEPAI">
+          <Phone size={16} /><span className="hidden sm:inline">Telepon</span>
+        </button>
+      )}
+      {convId && conv && (
+        <div className="relative">
+          <button className="icon-btn" aria-label="Opsi chat" aria-expanded={optMenu} onClick={() => setOptMenu((v) => !v)}><MoreHorizontal size={18} /></button>
+          {optMenu && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setOptMenu(false)} />
+              <div role="menu" className="absolute left-0 top-9 z-40 card shadow-composer p-1 w-44">
+                <button role="menuitem" className="w-full flex items-center gap-2 px-2.5 h-9 text-sm rounded-md hover:bg-panel" onClick={() => { setOptMenu(false); setRenaming(true); }}><Pencil size={14} /> Ganti nama</button>
+                <button role="menuitem" className="w-full flex items-center gap-2 px-2.5 h-9 text-sm rounded-md hover:bg-panel"
+                  onClick={async () => { setOptMenu(false); const r = await api.patch(`/api/conversations/${convId}`, { is_pinned: !conv.is_pinned }).catch((e) => toast(e.message, "error")); if (r) { setConv((c) => ({ ...c, is_pinned: !c.is_pinned })); refreshConversations(); } }}>
+                  <Pin size={14} /> {conv.is_pinned ? "Lepas sematan" : "Sematkan"}</button>
+                <div className="my-1 border-t border-line" />
+                <button role="menuitem" className="w-full flex items-center gap-2 px-2.5 h-9 text-sm rounded-md hover:bg-danger/10 text-danger" onClick={() => { setOptMenu(false); setDeleting(true); }}><Trash2 size={14} /> Hapus chat</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>, slot);
+  const overlays = (
+    <>
+      {header}
+      <VoiceCall open={calling} onClose={endCall} conversationId={convId} model={model} />
+      <PromptDialog open={renaming} title="Ganti nama chat" label="Judul" initial={conv?.title || ""} onClose={() => setRenaming(false)}
+        onSubmit={async (title) => { await api.patch(`/api/conversations/${convId}`, { title }); setConv((c) => ({ ...c, title })); refreshConversations(); toast("Nama chat diperbarui", "success"); }} />
+      <ConfirmDialog open={deleting} title="Hapus chat?" danger confirmLabel="Hapus"
+        message={`Percakapan "${conv?.title || ""}" beserta seluruh pesannya akan dihapus permanen.`}
+        onClose={() => setDeleting(false)}
+        onConfirm={async () => { await api.del(`/api/conversations/${convId}`); stopSpeaking(); refreshConversations(); toast("Chat dihapus"); nav("/", { replace: true }); }} />
+    </>
+  );
+
   if (empty) {
     const greet = GREETING[lang] || GREETING.id;
     const [h, ...rest] = greet.split("\n\n");
     return (
       <div className="h-full overflow-y-auto">
+        {overlays}
         <div className="min-h-full flex flex-col items-center justify-center px-4 pb-10 pt-4">
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }} className="w-full max-w-[720px]">
             <div className="flex justify-center mb-4"><Logo className="h-20 w-20 sm:h-24 sm:w-24" /></div>
@@ -289,6 +354,7 @@ export default function ChatPage() {
 
   return (
     <div className="h-full flex flex-col">
+      {overlays}
       <div ref={scroller} className="flex-1 overflow-y-auto" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
         <div className="max-w-[760px] mx-auto px-4 py-4 space-y-6">
           {!computer && loading && <div className="flex justify-center py-10 text-mute"><Loader2 className="animate-spin" /></div>}
