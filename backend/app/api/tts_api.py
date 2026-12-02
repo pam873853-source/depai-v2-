@@ -1,6 +1,10 @@
 """Suara pembacaan natural (AI TTS) lewat OpenRouter Text-to-Speech API.
 
-POST /api/tts {text, voice?} → audio/wav (Gemini TTS, suara perempuan natural).
+POST /api/tts {text, voice?, speed?} → audio (mp3/wav), suara cewek natural.
+
+Mesin utama : ByteDance Seed-TTS 3.0 (mesin suara yang sama dengan asisten Dola / Doubao) —
+              suara cewek muda Indonesia yang smooth, hangat, dan tidak kaku.
+Cadangan    : Gemini TTS (suara lama: Leda, Despina, dst.) bila Seed gagal / tidak tersedia.
 Memakai API key OpenRouter milik user (atau key server). Hanya untuk Chat Mode di frontend.
 """
 from __future__ import annotations
@@ -21,8 +25,26 @@ from app.services import openrouter
 
 router = APIRouter(prefix="/api/tts", tags=["tts"])
 
-# Suara perempuan Gemini TTS (nama → karakter suara)
-FEMALE_VOICES = {
+# ---- Seed-TTS 3.0 (gaya suara Dola AI). ID diverifikasi dari daftar supported_voices OpenRouter.
+SEED_MODEL = os.getenv("TTS_SEED_MODEL", "bytedance-seed/seed-tts-3-0")
+SEED_VOICES = {
+    "multi_female_cesna_v3_uranus_bigtts": "Cesna — hangat, lembut & ramah (disarankan)",
+    "multi_female_vv_xi_v3_uranus_bigtts": "Vivi — suara khas asisten Dola/Doubao, muda & ceria",
+    "multi_female_bv164_v3_uranus_bigtts": "Crew — natural & hidup",
+    "multi_female_bv161dialogue_v3_uranus_bigtts": "Sylvia — muda, santai seperti ngobrol",
+    "multi_female_f20_v3_uranus_bigtts": "Chloe — enerjik & ceria",
+    "multi_female_phulia_v3_uranus_bigtts": "Phulia — riang & ekspresif",
+    "multi_female_keziaoktaviana_v3_uranus_bigtts": "Kezia — suara cewek Indonesia",
+    "multi_female_yet_v3_uranus_bigtts": "Ayu — suara cewek Indonesia",
+    "multi_female_sita_v3_uranus_bigtts": "Citra — suara cewek Indonesia",
+    "multi_female_rahayu_v3_uranus_bigtts": "Dewi — suara cewek Indonesia",
+}
+SEED_INSTRUCTIONS = os.getenv("TTS_SEED_INSTRUCTIONS", (
+    "Ngobrol santai seperti cewek muda yang ramah dan hangat sedang bicara dengan teman dekat. "
+    "Intonasi mengalir natural dan ekspresif, tersenyum dalam suara, tempo sedang, tidak kaku dan tidak seperti membaca."))
+
+# ---- Gemini TTS (cadangan & pilihan suara lama)
+GEMINI_VOICES = {
     "Leda": "Muda & ceria",
     "Zephyr": "Cerah & jelas",
     "Aoede": "Santai & natural",
@@ -36,39 +58,60 @@ FEMALE_VOICES = {
     "Erinome": "Jernih",
     "Autonoe": "Cerah",
 }
-DEFAULT_VOICE = os.getenv("TTS_VOICE", "Leda")
-MODELS = [m for m in (os.getenv("TTS_MODEL", ""), "google/gemini-3.8-flash-lite-tts", "google/gemini-2.5-flash-tts") if m]
+FEMALE_VOICES = {**SEED_VOICES, **GEMINI_VOICES}  # semua suara yang diizinkan (semuanya perempuan)
+DEFAULT_VOICE = os.getenv("TTS_VOICE", "multi_female_cesna_v3_uranus_bigtts")
+if DEFAULT_VOICE not in FEMALE_VOICES:
+    DEFAULT_VOICE = "multi_female_cesna_v3_uranus_bigtts"
+GEMINI_FALLBACK_VOICE = "Despina"
+MODELS = [m for m in (os.getenv("TTS_MODEL", ""), "google/gemini-3.8-flash-tts", "google/gemini-2.5-flash-tts") if m]
 INSTRUCTIONS = os.getenv("TTS_INSTRUCTIONS", (
-    "Bacakan seperti perempuan muda Indonesia yang ramah sedang mengobrol santai: suara jernih dan hangat, "
-    "intonasi natural dan ekspresif (tidak datar, tidak kaku, tidak seperti robot), tempo sedang, "
-    "pengucapan jelas, jeda wajar di tanda baca. Jika teks berbahasa Inggris, bacakan dengan aksen natural."))
-_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
-_CACHE_MAX = 40
+    "Bicara seperti cewek muda Indonesia (sekitar 20-an) yang ramah, manis, dan hangat, sedang mengobrol santai "
+    "dengan teman: alur bicara mengalir mulus (smooth), intonasi naik-turun natural dan ekspresif, terdengar tersenyum, "
+    "tempo sedang, jeda napas wajar di tanda baca. Jangan datar, jangan kaku, jangan seperti robot atau membaca teks. "
+    "Jika teks berbahasa Inggris, bacakan dengan aksen natural."))
+_CACHE: "OrderedDict[str, tuple[bytes, str]]" = OrderedDict()
+_CACHE_MAX = 60
 
 
 class TTSIn(BaseModel):
-    text: str = Field(min_length=1, max_length=2500)
-    voice: str | None = Field(default=None, max_length=40)
+    text: str = Field(min_length=1, max_length=4000)
+    voice: str | None = Field(default=None, max_length=80)
+    speed: float | None = Field(default=None, ge=0.5, le=2.0)
+
+
+def _attempts(voice: str, speed: float) -> list[dict]:
+    """Urutan percobaan (model, suara, format). Seed dulu untuk suara Seed, Gemini dulu untuk suara Gemini."""
+    seed = {"model": SEED_MODEL, "voice": voice if voice in SEED_VOICES else DEFAULT_VOICE if DEFAULT_VOICE in SEED_VOICES
+            else "multi_female_cesna_v3_uranus_bigtts", "response_format": "mp3", "instructions": SEED_INSTRUCTIONS}
+    if abs(speed - 1.0) > 0.01:
+        seed["speed"] = round(speed, 2)
+    gem_voice = voice if voice in GEMINI_VOICES else GEMINI_FALLBACK_VOICE
+    gem = [{"model": m, "voice": gem_voice, "response_format": "wav", "instructions": INSTRUCTIONS} for m in MODELS]
+    return gem + [seed] if voice in GEMINI_VOICES else [seed] + gem
 
 
 @router.get("/voices")
 async def voices():
-    return {"default": DEFAULT_VOICE, "voices": [{"id": k, "label": v} for k, v in FEMALE_VOICES.items()]}
+    return {"default": DEFAULT_VOICE, "voices": [
+        *({"id": k, "label": v, "engine": "seed"} for k, v in SEED_VOICES.items()),
+        *({"id": k, "label": v, "engine": "gemini"} for k, v in GEMINI_VOICES.items())]}
 
 
 @router.post("")
 async def speak(body: TTSIn, user=CurrentUser):
     voice = body.voice if body.voice in FEMALE_VOICES else DEFAULT_VOICE
+    speed = float(body.speed or 1.0)
     text = " ".join(body.text.split())
-    key = hashlib.sha256(f"{voice}|{text}".encode()).hexdigest()
+    key = hashlib.sha256(f"{voice}|{speed:.2f}|{text}".encode()).hexdigest()
     if key in _CACHE:
         _CACHE.move_to_end(key)
-        return Response(_CACHE[key], media_type="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+        data, mtype = _CACHE[key]
+        return Response(data, media_type=mtype, headers={"Cache-Control": "private, max-age=86400"})
     api_key = await openrouter.get_user_key(user["id"])
     last: ProviderError | None = None
     async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=15)) as c:
-        for model in MODELS:
-            payload = {"model": model, "input": text, "voice": voice, "response_format": "wav", "instructions": INSTRUCTIONS}
+        for attempt in _attempts(voice, speed):
+            payload = {**attempt, "input": text}
             try:
                 r = await c.post(f"{settings.openrouter_base_url}/audio/speech", headers=openrouter._headers(api_key), json=payload)
             except httpx.HTTPError as exc:
@@ -76,11 +119,11 @@ async def speak(body: TTSIn, user=CurrentUser):
                 continue
             ctype = r.headers.get("content-type", "")
             if r.status_code == 200 and ctype.startswith("audio/") and r.content:
-                _CACHE[key] = r.content
+                mtype = ctype.split(";")[0] or ("audio/mpeg" if attempt["response_format"] == "mp3" else "audio/wav")
+                _CACHE[key] = (r.content, mtype)
                 while len(_CACHE) > _CACHE_MAX:
                     _CACHE.popitem(last=False)
-                return Response(r.content, media_type=ctype.split(";")[0] or "audio/wav",
-                                headers={"Cache-Control": "private, max-age=86400"})
+                return Response(r.content, media_type=mtype, headers={"Cache-Control": "private, max-age=86400"})
             last = openrouter.friendly_error(r.status_code if r.status_code != 200 else 502, r.text[:2000])
             if r.status_code in (401, 402):
                 break  # key/kredit bermasalah: model lain juga akan gagal

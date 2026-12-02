@@ -79,7 +79,7 @@ function VoiceSettings() {
       <div>
         <span className="label">Jenis suara</span>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {[["ai", "Suara AI natural", "Seperti suara cewek asli, ekspresif & jelas. Memakai kredit OpenRouter (sangat kecil)."],
+          {[["ai", "Suara AI natural", "Suara cewek muda yang smooth & ekspresif seperti Dola AI (Seed-TTS). Memakai kredit OpenRouter (sangat kecil)."],
             ["browser", "Suara perangkat", "Gratis & offline, tapi terdengar lebih kaku."]].map(([v, t, d]) => (
             <button key={v} type="button" onClick={() => set({ engine: v })}
               className={`text-left rounded-xl border p-3 transition ${cfg.engine === v ? "border-accent bg-accent-soft" : "border-line hover:bg-elev"}`}>
@@ -92,7 +92,12 @@ function VoiceSettings() {
         <div>
           <label className="label" htmlFor="ai-voice">Suara cewek</label>
           <select id="ai-voice" className="input" value={cfg.aiVoice} onChange={(e) => set({ aiVoice: e.target.value })}>
-            {AI_VOICES.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+            <optgroup label="Gaya Dola AI — Seed-TTS (paling natural)">
+              {AI_VOICES.filter((v) => v.group === "dola").map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+            </optgroup>
+            <optgroup label="Gemini (suara lama)">
+              {AI_VOICES.filter((v) => v.group === "gemini").map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+            </optgroup>
           </select>
           <p className="text-xs text-mute mt-1">Bila suara AI gagal (mis. API key OpenRouter belum diisi / kredit habis), DEPAI otomatis memakai suara perangkat.</p>
         </div>
