@@ -196,3 +196,45 @@ export async function streamSSE(path, payload, onEvent, signal) {
 export function seedChat(text, mode = "chat") {
   try { sessionStorage.setItem("depai-seed", JSON.stringify({ text, mode })); } catch { /* */ }
 }
+
+/** Membaca stream SSE (GET) dari server, mis. output terminal real-time. Return fungsi untuk menutup stream. */
+export function openEventStream(path, onEvent) {
+  const ctrl = new AbortController();
+  (async () => {
+    let res;
+    try {
+      res = await fetch(BASE + path, { headers: { "X-DEPAI-Client": "web" }, credentials: "include", signal: ctrl.signal });
+    } catch (e) {
+      if (e.name !== "AbortError") onEvent({ type: "error", message: "Koneksi ke server terputus." });
+      return;
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      onEvent({ type: "error", message: data?.error?.message || `Gagal (${res.status})`, status: res.status });
+      return;
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf("\n\n")) >= 0) {
+          const raw = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          for (const line of raw.split("\n")) {
+            if (!line.startsWith("data: ")) continue;
+            try { onEvent(JSON.parse(line.slice(6))); } catch { /* abaikan */ }
+          }
+        }
+      }
+      onEvent({ type: "closed" });
+    } catch (e) {
+      if (e.name !== "AbortError") onEvent({ type: "closed", error: true });
+    }
+  })();
+  return () => ctrl.abort();
+}

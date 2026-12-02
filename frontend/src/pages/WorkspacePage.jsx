@@ -6,6 +6,7 @@ import { api, formatBytes } from "../services/api";
 import { useApp } from "../hooks/useApp";
 import CodeEditor from "../components/CodeEditor";
 import DiffView from "../components/DiffView";
+import RealTerminal from "../components/RealTerminal";
 import { ConfirmDialog, Modal, PromptDialog } from "../components/Modal";
 
 function buildTree(files) {
@@ -49,73 +50,6 @@ function TreeNode({ node, depth, open, toggle, active, onOpen, onMenu }) {
         </div>
       ))}
     </>
-  );
-}
-
-function Terminal({ pid, onRan }) {
-  const { toast } = useApp();
-  const [cmd, setCmd] = useState("");
-  const [cwd, setCwd] = useState("");
-  const [bg, setBg] = useState(false);
-  const [log, setLog] = useState([]);
-  const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(null);
-  const [procs, setProcs] = useState([]);
-  const hist = useRef([]); const hIdx = useRef(-1);
-  const out = useRef(null);
-  const loadProcs = useCallback(() => api.get(`/api/projects/${pid}/processes`).then((d) => setProcs(d.items)).catch(() => {}), [pid]);
-  useEffect(() => { loadProcs(); }, [loadProcs]);
-  useEffect(() => { if (out.current) out.current.scrollTop = out.current.scrollHeight; }, [log]);
-
-  const run = async (command, confirmed = false) => {
-    setBusy(true);
-    try {
-      const r = await api.post(`/api/projects/${pid}/terminal`, { command, cwd, confirmed, background: bg });
-      if (r.requires_confirmation) { setConfirm({ command, reason: r.reason }); return; }
-      if (r.background) setLog((l) => [...l, { command, text: `[background] PID ${r.pid} dimulai\n${r.log_tail || ""}`, code: 0 }]);
-      else setLog((l) => [...l, { command, text: (r.stdout || "") + (r.stderr ? `\n${r.stderr}` : ""), code: r.exit_code, ms: r.duration_ms, timeout: r.timed_out }]);
-      loadProcs(); onRan?.();
-    } catch (e) { setLog((l) => [...l, { command, text: e.message, code: -1, blocked: true }]); }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <div className="h-full flex flex-col">
-      <div ref={out} className="flex-1 overflow-auto bg-[#0d0f0e] text-[#e6e8e6] font-mono text-[12px] p-3 rounded-lg">
-        {log.length === 0 && <p className="text-[#8a8f8c]">Terminal sandbox project. Perintah berjalan di working copy dengan batas waktu & resource. Perintah berisiko perlu konfirmasi; perintah berbahaya diblokir.</p>}
-        {log.map((l, i) => (
-          <div key={i} className="mb-3">
-            <div><span className="text-[#5fc39b]">$</span> {l.command}</div>
-            <pre className={`whitespace-pre-wrap ${l.blocked ? "text-[#eb6464]" : ""}`}>{l.text}</pre>
-            {!l.blocked && <div className="text-[#8a8f8c]">exit {l.code}{l.ms != null ? ` · ${l.ms} ms` : ""}{l.timeout ? " · TIMEOUT" : ""}</div>}
-          </div>
-        ))}
-        {busy && <div className="text-[#8a8f8c]">menjalankan…</div>}
-      </div>
-      <form className="mt-2 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (cmd.trim() && !busy) { hist.current.unshift(cmd); hIdx.current = -1; run(cmd.trim()); setCmd(""); } }}>
-        <input className="input font-mono text-[13px] flex-1 min-w-[180px]" placeholder="npm install, python main.py, ls -la…" value={cmd} onChange={(e) => setCmd(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowUp" && hist.current.length) { e.preventDefault(); hIdx.current = Math.min(hIdx.current + 1, hist.current.length - 1); setCmd(hist.current[hIdx.current]); }
-            if (e.key === "ArrowDown") { e.preventDefault(); hIdx.current = Math.max(hIdx.current - 1, -1); setCmd(hIdx.current < 0 ? "" : hist.current[hIdx.current]); }
-          }} aria-label="Perintah terminal" />
-        <input className="input font-mono text-[13px] w-28" placeholder="cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} aria-label="Direktori kerja" />
-        <label className="flex items-center gap-1.5 text-xs text-mute"><input type="checkbox" checked={bg} onChange={(e) => setBg(e.target.checked)} /> background</label>
-        <button className="btn-primary" disabled={busy || !cmd.trim()}><Play size={14} /> Run</button>
-      </form>
-      {procs.length > 0 && (
-        <div className="mt-2 text-xs space-y-1">
-          {procs.map((p) => (
-            <div key={p.pid} className="flex items-center gap-2 card px-2 py-1.5">
-              <span className={`h-2 w-2 rounded-full ${p.running ? "bg-accent" : "bg-mute"}`} />
-              <span className="font-mono truncate flex-1">{p.command}</span><span className="text-mute">PID {p.pid}</span>
-              {p.running && <button className="btn-outline h-7 text-xs" onClick={async () => { await api.post(`/api/projects/${pid}/processes/stop?pid_num=${p.pid}`); loadProcs(); toast("Proses dihentikan"); }}><Square size={11} /> Stop</button>}
-            </div>
-          ))}
-        </div>
-      )}
-      <ConfirmDialog open={!!confirm} title="Konfirmasi perintah" confirmLabel="Jalankan"
-        message={`${confirm?.reason}\n\nPerintah: ${confirm?.command}`} onClose={() => setConfirm(null)} onConfirm={() => run(confirm.command, true)} />
-    </div>
   );
 }
 
@@ -284,7 +218,7 @@ export default function WorkspacePage() {
               ))}
             </div>
           )}
-          {tab === "terminal" && <Terminal pid={pid} onRan={load} />}
+          {tab === "terminal" && <RealTerminal projectId={pid} onRan={load} />}
           {tab === "chat" && (
             <div className="h-full overflow-auto">
               <div className="card p-4 mb-3">

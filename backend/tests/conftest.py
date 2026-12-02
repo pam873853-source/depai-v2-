@@ -16,6 +16,8 @@ os.environ["TAVILY_API_KEY"] = ""
 os.environ["BRAVE_API_KEY"] = ""
 os.environ["SEARXNG_URL"] = ""
 os.environ["SEARCH_FALLBACK_MODEL"] = "openai/gpt-test-mini"
+os.environ["IMAGE_FREE_FIRST"] = "0"  # tes default: OpenRouter dulu (mesin gratis di-mock per tes)
+os.environ["IMAGE_FREE_URL"] = f"http://127.0.0.1:{FAKE_PORT}/free-image/"
 
 
 def _start_fake():

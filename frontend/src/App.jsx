@@ -23,6 +23,8 @@ const GithubPage = lazy(() => import("./pages/GithubPage"));
 const UsagePage = lazy(() => import("./pages/UsagePage"));
 const DocsPage = lazy(() => import("./pages/DocsPage"));
 const DepaiStudioPage = lazy(() => import("./pages/DepaiStudioPage"));
+const TerminalPage = lazy(() => import("./pages/TerminalPage"));
+const MemoryPage = lazy(() => import("./pages/MemoryPage"));
 const lazyEl = (C) => <Suspense fallback={<div className="h-full grid place-items-center"><Logo className="h-8 w-8 animate-pulse" /></div>}><C /></Suspense>;
 
 export default function App() {
@@ -57,6 +59,8 @@ export default function App() {
             <Route path="/playground" element={lazyEl(PlaygroundPage)} />
             <Route path="/code-studio" element={lazyEl(CodeStudioPage)} />
             <Route path="/github" element={lazyEl(GithubPage)} />
+            <Route path="/terminal" element={lazyEl(TerminalPage)} />
+            <Route path="/memory" element={lazyEl(MemoryPage)} />
             <Route path="/usage" element={lazyEl(UsagePage)} />
             <Route path="/documentation" element={lazyEl(DocsPage)} />
             <Route path="/models" element={<ModelsPage />} />

@@ -67,6 +67,13 @@ async def credits(authorization: str | None = Header(None)):
     return _auth(authorization) or {"data": {"total_credits": 10, "total_usage": 1.5}}
 
 
+@app.get("/free-image/{prompt:path}")
+async def free_image(prompt: str):
+    from fastapi.responses import Response
+    jpeg = b"\xff\xd8\xff\xe0" + b"\x00\x10JFIF" + b"\x00" * 2048 + b"\xff\xd9"
+    return Response(jpeg, media_type="image/jpeg")
+
+
 @app.get("/api/v1/models")
 async def models():
     return {"data": MODELS}
@@ -97,6 +104,14 @@ async def completions(request: Request, authorization: str | None = Header(None)
     if body.get("model") == "missing/model":
         return JSONResponse({"error": {"code": 404, "message": "No endpoints found"}}, status_code=404)
     if not body.get("stream"):
+        if "modul DEPAI Memory" in user:
+            return {"choices": [{"message": {"role": "assistant", "content": json.dumps({"add": [
+                {"content": "Pengguna memakai Laravel untuk backend", "kind": "project", "scope": "global"}]})}}],
+                "usage": {"prompt_tokens": 30, "completion_tokens": 20, "total_tokens": 50}}
+        if msgs and "DEPAI Terminal Assistant" in (msgs[0].get("content") or ""):
+            cmd = "ls -la" if "file" in user else "echo halo"
+            return {"choices": [{"message": {"role": "assistant", "content": json.dumps({"command": cmd, "explanation": "Menampilkan isi folder."})}}],
+                    "usage": {"prompt_tokens": 30, "completion_tokens": 20, "total_tokens": 50}}
         if body.get("plugins"):
             return {"choices": [{"message": {"role": "assistant", "content": "ringkasan", "annotations": [
                 {"type": "url_citation", "url_citation": {"url": "https://example.com/docs", "title": "Example Docs", "content": "FastAPI streaming docs"}}]}}],

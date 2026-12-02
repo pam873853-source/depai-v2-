@@ -25,6 +25,7 @@ from app.services import context as ctx_svc
 from app.services import files as files_svc
 from app.services import models as model_svc
 from app.services import images as images_svc
+from app.services import memory as memory_svc
 from app.services import credit_saver, openrouter, search, token_saver, workspace
 from app.tools.registry import TOOLS, ToolContext, ToolResult, schemas
 
@@ -93,22 +94,18 @@ class _ImageDone(Exception):
 
 
 async def _generate_images(user_id, conv, am_id, resolved, api_key, prompt):
-    model = await images_svc.pick_model(resolved.model_key)
     ev = {"id": uuid.uuid4().hex[:10], "name": "image_generator", "label": "Membuat gambar",
-          "args": {"prompt": prompt[:200], "model": model["id"]}, "status": "running"}
+          "args": {"prompt": prompt[:200], "engine": "gratis dulu (hemat kredit)" if images_svc.free_first() else "OpenRouter"}, "status": "running"}
     yield {"type": "tool_start", **ev}
     t0 = time.monotonic()
     try:
-        caption, imgs, usage = await images_svc.generate(api_key, model, prompt, aspect_ratio=images_svc.aspect_from_text(prompt))
+        res = await images_svc.generate_smart(api_key, resolved.model_key, prompt, aspect_ratio=images_svc.aspect_from_text(prompt))
     except DepaiError as exc:
         ev.update(status="error", output=exc.message)
         yield {"type": "tool_end", **ev}
         raise
-    if not imgs:
-        ev.update(status="error", output="Model tidak mengembalikan gambar")
-        yield {"type": "tool_end", **ev}
-        raise DepaiError("Model gambar tidak mengembalikan gambar (mungkin prompt ditolak moderasi). Coba ubah prompt.",
-                         code="no_image", retryable=True)
+    caption, imgs, usage = res["caption"], res["images"], res["usage"]
+    model = {"id": res["model_id"], "name": res["model_name"]}
     urls = []
     for mime, data in imgs[:4]:
         iid = await images_svc.save(user_id, conv["id"], am_id, prompt, model["id"], mime, data)
@@ -225,7 +222,17 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
 
     # ---------- model
     resolved = await model_svc.resolve(user_id, req.get("model") or conv["model_key"], us)
-    api_key = await openrouter.get_user_key(user_id)
+    wants_image = bool(text) and (image_mode or (mode == "normal" and not attachments and images_svc.is_image_request(text)))
+    mem_on = settings.memory_enabled and us.get("memory_enabled") is not False
+    mem_cmd = memory_svc.parse_command(text) if mem_on and not attachments and not image_mode else None
+    if mem_cmd:
+        wants_image = False
+    try:
+        api_key = await openrouter.get_user_key(user_id)
+    except DepaiError:
+        if not (wants_image or mem_cmd):
+            raise
+        api_key = ""  # gambar gratis tetap bisa dibuat tanpa API key / kredit OpenRouter
     am = await db.fetch_one(
         "INSERT INTO messages (conversation_id, user_id, role, content, model_key, model_id, mode, status) "
         "VALUES (%s,%s,'assistant','',%s,%s,%s,'streaming') RETURNING id", conv["id"], user_id, resolved.model_key, resolved.model_id, mode)
@@ -242,8 +249,27 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
     status, error_msg = "complete", None
 
     try:
+        # ---------- DEPAI MEMORY: perintah "ingat …"/"lupakan …" dijawab langsung tanpa panggilan AI (0 kredit)
+        if mem_cmd:
+            action, arg = mem_cmd
+            if action == "remember":
+                row = await memory_svc.add(user_id, arg, project_id=project_id if memory_svc.guess_kind(arg, None) == "project" else None,
+                                           source="explicit", conversation_id=conv["id"])
+                reply = f"Oke, sudah aku ingat: **{row['content']}**\n\nKamu bisa melihat, mengubah, atau menghapusnya di menu **Memory**."
+                ev = {"type": "memory", "action": "saved", "items": [memory_svc.public(row)]}
+            else:
+                gone = await memory_svc.forget(user_id, arg, project_id)
+                reply = ("Sudah aku lupakan:\n" + "\n".join(f"- ~~{r['content']}~~" for r in gone)) if gone else \
+                    f"Hmm, aku tidak menemukan memori tentang \"{arg}\". Cek daftar lengkapnya di menu **Memory**."
+                ev = {"type": "memory", "action": "forgotten", "items": [memory_svc.public(r) for r in gone]}
+            events.append({k: v for k, v in ev.items() if k != "items"} | {"count": len(ev["items"])})
+            content_parts.append(reply)
+            yield ev
+            yield {"type": "token", "content": reply}
+            raise _ImageDone()
+
         # ---------- IMAGE GENERATION (DEPAI V2 / V2.0): mode gambar atau prompt "buat gambar …"
-        if (image_mode or (mode == "normal" and not attachments and images_svc.is_image_request(text))) and text:
+        if wants_image:
             async for ev in _generate_images(user_id, conv, am_id, resolved, api_key, text):
                 if ev["type"] == "_result":
                     content_parts.append(ev["content"])
@@ -266,6 +292,14 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         voice = bool(req.get("voice")) and mode != "computer"
         if voice:
             sys_parts.append(VOICE_ADDENDUM)
+        if settings.credit_saver and not voice:
+            sys_parts.append("HEMAT KREDIT: jawab padat dan langsung ke inti, tanpa basa-basi, pengulangan, atau ringkasan penutup yang tidak perlu. "
+                             "Tetap lengkap dan akurat bila pengguna meminta detail, kode, atau penjelasan panjang.")
+        if mem_on:
+            try:
+                sys_parts.append(await memory_svc.context_block(user_id, project_id))
+            except Exception:  # memori tidak boleh menggagalkan chat
+                log.info("memory context dilewati", exc_info=True)
         if project_id:
             sys_parts.append(await ctx_svc.project_context(project_id))
 
@@ -473,5 +507,8 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
                 "WHERE id=%s", "".join(content_parts), status, error_msg, J(sources), J(events),
                 usage_tot["prompt_tokens"], usage_tot["completion_tokens"], am_id)
             await db.execute("UPDATE conversations SET updated_at=NOW() WHERE id=%s", conv["id"])
+    if mem_on and status == "complete" and not wants_image and not mem_cmd and api_key and memory_svc.worth_learning(text):
+        memory_svc.learn_in_background(user_id, text, project_id=project_id, conversation_id=conv["id"], api_key=api_key,
+                                       model_id=resolved.model_id)
     yield {"type": "done", "assistant_message_id": am_id, "status": status,
            "usage": {**usage_tot, "cost": round(usage_tot["cost"], 6)}}

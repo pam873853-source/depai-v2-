@@ -52,6 +52,7 @@ def test_should_summarize_batches():
 
 def test_reasoning_params_only_for_profiles():
     meta = {"supported_parameters": ["reasoning"]}
-    assert ts.reasoning_params("depai-v2", meta) == {"reasoning": {"effort": "low"}}
+    assert ts.reasoning_params("depai-v2", meta) == {"reasoning": {"effort": "minimal"}}
+    assert ts.reasoning_params("depai-v2.0", meta) == {"reasoning": {"effort": "low"}}
     assert ts.reasoning_params("openai/gpt-5", meta) == {}
     assert ts.reasoning_params("depai-v2", {"supported_parameters": []}) == {}

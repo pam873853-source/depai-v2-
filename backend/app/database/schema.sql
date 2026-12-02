@@ -470,4 +470,30 @@ INSERT INTO schema_migrations (version, description)
 VALUES ('2026.12.005', 'usage_logs.generation_id + projects.studio_kind (DEPAI Studio)')
 ON CONFLICT (version) DO NOTHING;
 
+-- ---------------------------------------------------------------------
+-- 25. DEPAI MEMORY (preferensi & konteks proyek pengguna yang diingat lintas percakapan)
+--     project_id NULL = memori global; terisi = khusus project tersebut.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_memories (
+    id               UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id       UUID         REFERENCES projects(id) ON DELETE CASCADE,
+    conversation_id  UUID         REFERENCES conversations(id) ON DELETE SET NULL,
+    kind             VARCHAR(20)  NOT NULL DEFAULT 'fact'
+                     CHECK (kind IN ('preference', 'fact', 'project', 'instruction')),
+    content          TEXT         NOT NULL CHECK (char_length(content) BETWEEN 1 AND 500),
+    source           VARCHAR(20)  NOT NULL DEFAULT 'auto' CHECK (source IN ('auto', 'manual', 'explicit')),
+    pinned           BOOLEAN      NOT NULL DEFAULT FALSE,
+    use_count        INTEGER      NOT NULL DEFAULT 0,
+    last_used_at     TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_memories_user ON user_memories(user_id, project_id, updated_at DESC);
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS memory_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+
+INSERT INTO schema_migrations (version, description)
+VALUES ('2026.12.006', 'DEPAI Memory: user_memories + user_settings.memory_enabled')
+ON CONFLICT (version) DO NOTHING;
+
 COMMIT;

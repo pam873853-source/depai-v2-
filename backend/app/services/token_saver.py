@@ -82,6 +82,8 @@ def _shorten(text: str, limit: int) -> str:
 def slim_history(history: list[dict]) -> list[dict]:
     """Pesan lama yang panjang dipotong; `history_keep_full` pesan terakhir tetap utuh."""
     limit, keep = settings.history_msg_chars, settings.history_keep_full
+    if settings.credit_saver and settings.credit_saver_msg_chars > 0:
+        limit = min(limit, settings.credit_saver_msg_chars) if limit > 0 else settings.credit_saver_msg_chars
     if limit <= 0:
         return history
     cut = max(0, len(history) - keep)
@@ -99,7 +101,10 @@ def should_summarize(dropped: list[dict]) -> bool:
     """Ringkas secara berkelompok, bukan di setiap pesan (tiap ringkasan = 1 panggilan LLM tambahan)."""
     if not dropped:
         return False
-    return sum(est_tokens(r.get("content") or "") for r in dropped) >= settings.summary_min_tokens or len(dropped) >= 6
+    need = settings.summary_min_tokens
+    if settings.credit_saver:  # riwayat dipangkas lebih ketat → ringkas lebih sering agar ingatan tetap utuh
+        need = min(need, settings.credit_saver_summary_tokens)
+    return sum(est_tokens(r.get("content") or "") for r in dropped) >= need or len(dropped) >= 6
 
 
 # ------------------------------------------------------------------ 3. kompaksi loop agent
@@ -166,8 +171,11 @@ def reasoning_params(model_key: str, meta: dict | None) -> dict:
         return {}
     effort = {"depai-v2": settings.reasoning_effort_v2, "depai-v2.0": settings.reasoning_effort_v20}.get(model_key)
     effort = (effort or "").strip().lower()
-    if settings.credit_saver and effort in ("medium", "high"):
-        effort = "low"  # reasoning panjang = token output mahal
+    if settings.credit_saver:
+        if model_key == "depai-v2":
+            return {"reasoning": {"effort": "minimal"}} if effort else {}  # chat cepat: tanpa "berpikir" panjang
+        if effort in ("medium", "high"):
+            effort = "low"  # reasoning panjang = token output mahal
     if effort in ("minimal", "low", "medium", "high"):
         return {"reasoning": {"effort": effort}}
     return {}

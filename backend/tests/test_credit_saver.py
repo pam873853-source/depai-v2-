@@ -87,8 +87,8 @@ def test_chat_non_stream_fallback():
 
 
 def test_output_cap():
-    assert credit_saver.output_cap("depai-v2.0", 16000) == 4000
-    assert credit_saver.output_cap("depai-v2", 4096) == 1500
+    assert credit_saver.output_cap("depai-v2.0", 16000) == 3200
+    assert credit_saver.output_cap("depai-v2", 4096) == 1200
 
 
 def test_special_toolcall_models_are_never_picked():

@@ -179,6 +179,9 @@ export default function ChatPage() {
         case "file_change":
           patchAsst((m) => ({ ...m, notices: [...m.notices, `Perubahan file: ${ev.path} (${ev.status})`] }));
           break;
+        case "memory":
+          toast(ev.action === "saved" ? "Disimpan ke DEPAI Memory" : ev.items?.length ? "Dihapus dari DEPAI Memory" : "Memori tidak ditemukan");
+          break;
         case "notice":
           patchAsst((m) => ({ ...m, notices: [...m.notices, ev.message] }));
           break;

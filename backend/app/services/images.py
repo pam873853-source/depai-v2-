@@ -1,7 +1,13 @@
-"""Image generation untuk DEPAI V2 & V2.0 lewat model gambar OpenRouter.
+"""Image generation untuk DEPAI V2 & V2.0.
 
-OpenRouter Images API: POST /api/v1/images {model, prompt, aspect_ratio} → data[].b64_json (atau url). Gambar disimpan di tabel
-generated_images (bukan disk /tmp) lalu disajikan lewat GET /api/images/{id}.
+Dua mesin nyata:
+1. GRATIS (tanpa kredit OpenRouter): Pollinations (model FLUX dkk). Tanpa key memakai endpoint publik
+   image.pollinations.ai; dengan POLLINATIONS_API_KEY memakai gen.pollinations.ai (tanpa watermark).
+2. OpenRouter Images API: POST /api/v1/images {model, prompt, aspect_ratio} → data[].b64_json (atau url).
+
+Saat CREDIT_SAVER aktif (default) mesin gratis dipakai lebih dulu, OpenRouter jadi cadangan — jadi gambar tetap bisa
+dibuat walau kredit OpenRouter habis (0). Sebaliknya bila OpenRouter gagal (402 kredit habis, model down, dll.)
+otomatis pindah ke mesin gratis. Gambar disimpan di tabel generated_images lalu disajikan lewat GET /api/images/{id}.
 """
 from __future__ import annotations
 
@@ -26,6 +32,18 @@ PREFS = {
                    "openai/gpt-image-2", "google/gemini-*-image*", "*"),
 }
 MAX_BYTES = 8 * 1024 * 1024
+FREE_PUBLIC_URL = os.getenv("IMAGE_FREE_URL", "https://image.pollinations.ai/prompt/")
+FREE_KEY_URL = os.getenv("IMAGE_FREE_KEY_URL", "https://gen.pollinations.ai/image/")
+FREE_MODEL = os.getenv("IMAGE_FREE_MODEL", "flux")
+FREE_ID = "pollinations/flux"
+_SIZES = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1024, 1024), None: (1024, 1024)}
+
+
+def free_first() -> bool:
+    v = os.getenv("IMAGE_FREE_FIRST")
+    if v is not None:
+        return v.strip().lower() in {"1", "true", "yes", "on"}
+    return settings.credit_saver
 _MODELS: dict = {"at": 0.0, "data": []}
 
 _IMG_WORDS = r"(gambar|foto|image|picture|ilustrasi|logo|poster|wallpaper|lukisan|sketsa|avatar|icon|ikon|banner|desain|stiker|sticker|anime|art)"
@@ -109,6 +127,76 @@ async def generate(api_key: str, model: dict, prompt: str, *, aspect_ratio: str 
             if 0 < len(raw) <= MAX_BYTES and mime.startswith("image/") and mime != "image/svg+xml":
                 imgs.append((mime, raw))
     return "", imgs, data.get("usage") or {}
+
+
+_FREE_LOCK = __import__("asyncio").Lock()
+FREE_MAX_WAIT = int(os.getenv("IMAGE_FREE_MAX_WAIT", "60"))
+
+
+async def generate_free(prompt: str, *, aspect_ratio: str | None = None, seed: int | None = None) -> list[tuple[str, bytes]]:
+    """Gambar GRATIS lewat Pollinations — benar-benar dibuat model (bukan placeholder), tidak memakai kredit OpenRouter."""
+    from urllib.parse import quote
+    w, h = _SIZES.get(aspect_ratio, _SIZES[None])
+    key = os.getenv("POLLINATIONS_API_KEY", "").strip()
+    params = {"width": w, "height": h, "nologo": "true", "model": FREE_MODEL, "seed": seed if seed is not None else int(time.time()) % 100000}
+    base = FREE_KEY_URL if key else FREE_PUBLIC_URL
+    url = base + quote(prompt[:900], safe="")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    last = "tidak ada respons"
+    import asyncio
+    import re as _re
+    async with _FREE_LOCK:  # tanpa key: 1 gambar / ±45 dtk per IP server → antre agar tidak saling tabrak
+        async with httpx.AsyncClient(timeout=httpx.Timeout(150, connect=20), follow_redirects=True) as c:
+            for attempt in range(4):
+                try:
+                    r = await c.get(url, params=params, headers=headers)
+                except httpx.HTTPError as exc:
+                    last = exc.__class__.__name__
+                    continue
+                mime = r.headers.get("content-type", "").split(";")[0]
+                if r.status_code == 200 and mime.startswith("image/") and 1000 < len(r.content) <= MAX_BYTES and mime != "image/svg+xml":
+                    return [(mime, r.content)]
+                last = f"HTTP {r.status_code}"
+                if r.status_code == 402 or r.status_code == 429:
+                    # batas gratis per IP: tunggu sesuai "Retry after Ns" lalu coba lagi (maks ±60 dtk)
+                    m = _re.search(r"[Rr]etry after (\d+)", r.text or "")
+                    wait = int(m.group(1)) + 1 if m else 46
+                    if wait <= FREE_MAX_WAIT and attempt < 3:
+                        await asyncio.sleep(wait)
+                        continue
+                    last = "batas gratis tercapai"
+                    break
+                if r.status_code in (500, 502, 503, 504) and attempt < 3:
+                    await asyncio.sleep(2 + attempt * 3)
+                    continue
+                break
+    raise ProviderError(f"Mesin gambar gratis sedang sibuk ({last}). Coba lagi sebentar.", code="provider_down", retryable=True)
+
+
+async def generate_smart(api_key: str, model_key: str, prompt: str, *, aspect_ratio: str | None = None) -> dict:
+    """Buat gambar dengan urutan hemat kredit. Return {caption, images, usage, model_id, model_name, free}."""
+    async def paid():
+        if not api_key:
+            raise ProviderError("OpenRouter API key belum diatur.", code="missing_api_key")
+        model = await pick_model(model_key)
+        caption, imgs, usage = await generate(api_key, model, prompt, aspect_ratio=aspect_ratio)
+        if not imgs:
+            raise ProviderError("Model tidak mengembalikan gambar.", code="no_image", retryable=True)
+        return {"caption": caption, "images": imgs, "usage": usage, "model_id": model["id"], "model_name": model.get("name") or model["id"], "free": False}
+
+    async def free():
+        imgs = await generate_free(prompt, aspect_ratio=aspect_ratio)
+        return {"caption": "", "images": imgs, "usage": {}, "model_id": FREE_ID, "model_name": "FLUX (gratis, tanpa kredit)", "free": True}
+
+    order = (free, paid) if free_first() else (paid, free)
+    errors: list[str] = []
+    for fn in order:
+        try:
+            return await fn()
+        except ProviderError as exc:
+            errors.append(exc.message)
+            continue
+    raise ProviderError("Gambar gagal dibuat. " + " | ".join(errors), code="image_failed", retryable=True)
 
 
 async def save(user_id, conversation_id, message_id, prompt: str, model_id: str, mime: str, data: bytes) -> str:
