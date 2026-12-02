@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { BookOpen, Loader2, Search } from "lucide-react";
 import Markdown from "../components/Markdown";
 import { api } from "../services/api";
+import { LINKS } from "../services/links";
 
 const GUIDES = [
   {
@@ -108,7 +109,26 @@ Shell **sungguhan** di sandbox server (bukan simulasi). Buka dari sidebar → [T
     id: "php", title: "PHP SDK & API", body: `
 **DEPAI API** bisa dipanggil dari PHP, cURL, atau aplikasi apa pun lewat domain DEPAI: **\`https://depai-v2.vercel.app/api/v1\`**. API key-nya **bebas dari provider AI mana pun** — jenisnya terdeteksi otomatis.
 
-[Download depai-php-sdk.zip](/downloads/depai-php-sdk.zip) · PHP 7.4+ dengan ekstensi \`curl\`, tanpa Composer.
+**[Download depai-php-sdk.zip (Google Drive)](https://drive.google.com/uc?export=download&id=1BZjlCH5NYHiIpyPygA3EBKILjmazJ-ud)** · [link cadangan](/downloads/depai-php-sdk.zip) · PHP 7.4+ dengan ekstensi \`curl\`, tanpa Composer.
+
+### Cara cepat: punya AI sendiri tanpa menulis kode
+
+1. **Download** \`depai-php-sdk.zip\` dari link di atas, lalu **ekstrak**.
+2. **Upload** folder \`php-sdk\` ke hosting kamu (mis. \`public_html/php-sdk\`). Di komputer sendiri cukup buka terminal di folder itu dan jalankan \`php -S localhost:8080\`.
+3. **Buka** \`https://domain-kamu.com/php-sdk/\` (atau \`http://localhost:8080\`) di browser.
+4. **Tempel API key AI** kamu (ChatGPT, Claude, Gemini, DeepSeek, OpenRouter, Groq, Mistral, atau xAI) di halaman itu. Selesai — AI chat milikmu sudah jalan.
+
+Supaya API key tidak perlu ditempel ulang: salin \`config.example.php\` menjadi \`config.php\`, lalu isi \`'api_key' => 'API_KEY_AI_KAMU'\`.
+
+### Pasang di website PHP kamu (3 baris)
+
+\`\`\`php
+<?php
+require 'php-sdk/DepaiApi.php';
+echo (new DepaiApi('API_KEY_AI_KAMU'))->ask('Halo, kenalin dirimu dong');
+\`\`\`
+
+Ingin dipakai aplikasi lain (Android, bot, JavaScript dari server)? Panggil \`php-sdk/api.php\` di hosting kamu atau langsung DEPAI API di bawah.
 
 ### Uji dengan cURL
 
@@ -250,7 +270,7 @@ export default function DocsPage({ isPublic = false }) {
             {query && guides.map((g) => <article key={g.id} className="card p-5"><h2 className="text-lg font-semibold mb-2">{g.title}</h2><Markdown text={g.body.trim()} /></article>)}
             {current && <article className="card p-5"><h2 className="text-lg font-semibold mb-2">{current.title}</h2><Markdown text={current.body.trim()} />
               {current.id === "php"
-                ? <p className="text-xs text-mute mt-4"><a className="text-accent" href="/downloads/depai-php-sdk.zip" download>Download PHP SDK</a></p>
+                ? <p className="text-xs text-mute mt-4"><a className="text-accent" href={LINKS.phpSdkDrive} target="_blank" rel="noopener noreferrer">Download depai-php-sdk.zip</a> · <a className="text-accent" href="/downloads/depai-php-sdk.zip" download>link cadangan</a></p>
                 : <p className="text-xs text-mute mt-4">Coba sekarang: <Link className="text-accent" to={isPublic ? "/login" : (FEATURE_LINK[current.id] || "/")}>{isPublic ? "masuk untuk membuka fitur" : "buka fitur"}</Link></p>}</article>}
             {(query || sec === "api") && (
               <section className="card p-5">

@@ -9,6 +9,23 @@ Ada dua cara pakai:
 
 Kebutuhan: PHP 7.4+ dengan ekstensi `curl`. Tanpa Composer.
 
+**Download:** [depai-php-sdk.zip (Google Drive)](https://drive.google.com/uc?export=download&id=1BZjlCH5NYHiIpyPygA3EBKILjmazJ-ud)
+
+## Cara cepat (tanpa menulis kode)
+
+1. Download & ekstrak `depai-php-sdk.zip`.
+2. Upload folder `php-sdk` ke hosting (mis. `public_html/php-sdk`), atau jalankan `php -S localhost:8080` di folder itu.
+3. Buka folder tersebut di browser, tempel API key AI kamu — AI chat milikmu langsung jalan.
+4. Opsional: salin `config.example.php` menjadi `config.php` dan isi `api_key` agar tidak perlu menempel ulang.
+
+Pasang di website PHP sendiri cukup 3 baris:
+
+```php
+<?php
+require 'php-sdk/DepaiApi.php';
+echo (new DepaiApi('API_KEY_AI_KAMU'))->ask('Halo, kenalin dirimu dong');
+```
+
 ## DEPAI API — https://depai-v2.vercel.app/api/v1
 
 ### Uji langsung dengan cURL
