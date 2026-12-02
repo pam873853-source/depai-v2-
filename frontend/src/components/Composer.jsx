@@ -47,6 +47,11 @@ export default function Composer({ onSend, onStop, streaming, model, setModel, m
     if (!canSend) return;
     onSend(text.trim(), files.filter((f) => f.file).map((f) => f.file));
     setText(""); setFiles([]);
+    // HP/tablet: tutup keyboard begitu pesan terkirim (tidak perlu tekan Back).
+    if (window.matchMedia?.("(pointer: coarse)").matches || "ontouchstart" in window) {
+      ta.current?.blur();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    }
   };
 
   const toggleMic = () => {
@@ -96,7 +101,7 @@ export default function Composer({ onSend, onStop, streaming, model, setModel, m
             ))}
           </div>
         )}
-        <textarea ref={ta} rows={1} value={text} onChange={(e) => setText(e.target.value)}
+        <textarea ref={ta} rows={1} enterKeyHint="send" value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); upload(e.clipboardData.files); } }}
           placeholder={agentMode ? "Minta DEPAI Computer mengerjakan tugas (bisa sertakan link https://github.com/…)" : placeholder || (mode === "search" ? "Cari apa saja di web…" : mode === "image" ? "Deskripsikan gambar yang ingin dibuat…" : mode === "computer" ? "Minta DEPAI mengerjakan tugas di workspace…" : "Tanya atau minta DEPAI membuat sesuatu…")}

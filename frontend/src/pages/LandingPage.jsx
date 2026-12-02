@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   ArrowRight, BookOpen, Brain, Check, ChevronDown, Code2, Copy, Download, FolderGit2, Github,
-  Image as ImageIcon, LayoutTemplate, LogIn, Menu, MessageSquare, Phone, Send, Sparkles, SquareTerminal, X, Gauge,
+  Image as ImageIcon, LayoutTemplate, LogIn, Menu, MessageSquare, Phone, Sparkles, SquareTerminal, X, Gauge,
 } from "lucide-react";
 import { Logo, Wordmark } from "../components/Logo";
+import ChatPreview from "../components/ChatPreview";
 import { LINKS } from "../services/links";
 
 const FEATURES = [
@@ -87,135 +88,6 @@ function Nav() {
         </div>
       )}
     </header>
-  );
-}
-
-// Skrip percakapan demo di hero. Pesan user diketik di kolom input lalu dikirim,
-// balasan DEPAI muncul huruf demi huruf (seperti streaming). Diputar berulang.
-const DEMO_CHATS = [
-  [
-    { from: "user", text: "Apakah DEPAI AI tanpa sensor?" },
-    { from: "ai", text: "Tidak. DEPAI AI tetap punya batas keamanan supaya aman dipakai semua orang. Tapi soal ngoding, belajar, dan berkarya, aku siap bantu sepenuhnya." },
-  ],
-  [
-    { from: "user", text: "Ingat ya, proyekku toko kopi pakai Laravel." },
-    { from: "ai", text: "Oke, sudah aku simpan di Memory. Mau aku buatkan halaman menu kopinya sekarang?" },
-    { from: "user", text: "Boleh, sekalian jalankan migrasinya." },
-    { from: "term", lines: ["$ php artisan migrate", "INFO  Running migrations.", "2026_12_03_create_menus_table .... DONE"] },
-  ],
-  [
-    { from: "user", text: "Bisa pasang DEPAI di website PHP aku?" },
-    { from: "ai", text: "Bisa banget. Download depai-php-sdk.zip, upload ke hosting, lalu tempel API key AI kamu. AI milikmu langsung jalan tanpa ribet." },
-  ],
-];
-
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function ChatPreview() {
-  const [msgs, setMsgs] = useState([]);      // pesan yang sudah tampil
-  const [draft, setDraft] = useState("");    // teks yang sedang diketik user di input
-  const [thinking, setThinking] = useState(false);
-  const bodyRef = useRef(null);
-
-  useEffect(() => {
-    let alive = true;
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const run = async () => {
-      let c = 0;
-      while (alive) {
-        const chat = DEMO_CHATS[c % DEMO_CHATS.length];
-        setMsgs([]); setDraft(""); setThinking(false);
-        await wait(500);
-        for (const m of chat) {
-          if (!alive) return;
-          if (m.from === "user") {
-            if (!reduce) for (let i = 1; i <= m.text.length && alive; i++) { setDraft(m.text.slice(0, i)); await wait(38 + Math.random() * 45); }
-            await wait(350);
-            setDraft("");
-            setMsgs((p) => [...p, { from: "user", text: m.text, done: true }]);
-            await wait(450);
-          } else if (m.from === "ai") {
-            setThinking(true); await wait(reduce ? 200 : 900); setThinking(false);
-            setMsgs((p) => [...p, { from: "ai", text: "", done: false }]);
-            const words = m.text.split(/(\s+)/);
-            let out = "";
-            for (const w of words) {
-              if (!alive) return;
-              out += w;
-              const t = out;
-              setMsgs((p) => p.map((x, i) => (i === p.length - 1 ? { ...x, text: t } : x)));
-              if (!reduce && w.trim()) await wait(55 + Math.random() * 70);
-            }
-            setMsgs((p) => p.map((x, i) => (i === p.length - 1 ? { ...x, done: true } : x)));
-            await wait(700);
-          } else {
-            setThinking(true); await wait(700); setThinking(false);
-            setMsgs((p) => [...p, { from: "term", lines: [], done: false }]);
-            for (let i = 0; i < m.lines.length && alive; i++) {
-              const l = m.lines.slice(0, i + 1);
-              setMsgs((p) => p.map((x, j) => (j === p.length - 1 ? { ...x, lines: l } : x)));
-              await wait(reduce ? 50 : 650);
-            }
-            setMsgs((p) => p.map((x, j) => (j === p.length - 1 ? { ...x, done: true } : x)));
-          }
-        }
-        await wait(3200);
-        c++;
-      }
-    };
-    run();
-    return () => { alive = false; };
-  }, []);
-
-  useEffect(() => { const el = bodyRef.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs, thinking]);
-
-  return (
-    <div className="card w-full max-w-md shadow-composer overflow-hidden">
-      <div className="flex items-center gap-2.5 px-4 h-14 border-b border-line">
-        <Logo className="h-8 w-8" />
-        <div className="leading-tight">
-          <div className="text-sm font-semibold">DEPAI V2</div>
-          <div className="text-[11px] text-mute">{thinking ? "sedang mengetik…" : draft ? "kamu sedang mengetik…" : "Asisten AI kamu"}</div>
-        </div>
-        <span className="chip ml-auto h-6"><span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />online</span>
-      </div>
-
-      <div ref={bodyRef} className="h-[280px] sm:h-[320px] overflow-hidden px-4 py-4 space-y-3 text-sm flex flex-col">
-        <div className="mt-auto" />
-        <AnimatePresence initial={false}>
-          {msgs.map((m, i) => (
-            <motion.div key={i} layout initial={{ opacity: 0, y: 10, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.25 }}
-              className={m.from === "user" ? "ml-auto max-w-[85%]" : m.from === "ai" ? "max-w-[90%]" : "w-full"}>
-              {m.from === "user" && <div className="rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 leading-relaxed">{m.text}</div>}
-              {m.from === "ai" && (
-                <div className="flex items-end gap-2">
-                  <Logo className="h-6 w-6 shrink-0" />
-                  <div className={`rounded-2xl rounded-bl-md bg-panel px-3.5 py-2 leading-relaxed ${m.done ? "" : "caret-thin"}`}>{m.text}</div>
-                </div>
-              )}
-              {m.from === "term" && (
-                <div className="rounded-xl border border-line bg-bg font-mono text-[11.5px] sm:text-[12px] leading-relaxed p-3 overflow-x-auto">
-                  {m.lines.map((l, j) => <div key={j} className={j === 0 ? "text-mute" : j === 1 ? "text-accent" : ""}>{l}</div>)}
-                </div>
-              )}
-            </motion.div>
-          ))}
-          {thinking && (
-            <motion.div key="thinking" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-end gap-2">
-              <Logo className="h-6 w-6 shrink-0" />
-              <div className="rounded-2xl rounded-bl-md bg-panel px-3.5 py-3"><span className="thinking-dots"><i /><i /><i /></span></div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-
-      <div className="border-t border-line p-3">
-        <div className="flex items-center gap-2 rounded-xl border border-line bg-bg px-3 h-11">
-          <span className={`flex-1 min-w-0 truncate text-sm ${draft ? "text-ink caret-thin" : "text-mute"}`}>{draft || "Tanya apa saja ke DEPAI…"}</span>
-          <span className={`h-8 w-8 rounded-lg grid place-items-center transition-colors ${draft ? "bg-accent text-white" : "bg-panel text-mute"}`}><Send size={15} /></span>
-        </div>
-      </div>
-    </div>
   );
 }
 

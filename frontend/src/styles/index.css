@@ -53,8 +53,16 @@ body {
 }
 
 /* Markdown */
-.prose-depai { line-height: 1.7; overflow-wrap: anywhere; }
-.prose-depai > * + * { margin-top: 0.85em; }
+.prose-depai { font-size: 15.5px; line-height: 1.75; color: rgb(var(--ink) / 0.92); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; letter-spacing: -0.003em; }
+.prose-depai > * + * { margin-top: 0.9em; }
+.prose-depai p { max-width: 72ch; }
+.prose-depai strong { font-weight: 650; color: rgb(var(--ink)); }
+.prose-depai em { color: rgb(var(--ink)); }
+.prose-depai ul > li::marker { color: rgb(var(--accent)); }
+.prose-depai ol > li::marker { color: rgb(var(--mute)); font-weight: 600; }
+.prose-depai li > p { margin: 0; }
+.prose-depai h1, .prose-depai h2, .prose-depai h3 { color: rgb(var(--ink)); letter-spacing: -0.015em; line-height: 1.35; }
+@media (max-width: 640px) { .prose-depai { font-size: 15px; line-height: 1.7; } }
 .prose-depai h1 { font-size: 1.35rem; font-weight: 600; margin-top: 1.4em; }
 .prose-depai h2 { font-size: 1.18rem; font-weight: 600; margin-top: 1.3em; }
 .prose-depai h3 { font-size: 1.05rem; font-weight: 600; margin-top: 1.2em; }

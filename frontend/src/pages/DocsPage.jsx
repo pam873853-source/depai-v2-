@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { BookOpen, Loader2, Search } from "lucide-react";
 import Markdown from "../components/Markdown";
+import ChatPreview from "../components/ChatPreview";
 import { api } from "../services/api";
 import { LINKS } from "../services/links";
 
@@ -222,6 +223,30 @@ Paket juga berisi \`DepaiAI.php\` (langsung ke provider tanpa lewat DEPAI), \`in
   },
 ];
 
+// Contoh percakapan beranimasi di dokumentasi (ngetik + balasan streaming).
+const DOC_CHATS = {
+  mulai: [
+    [
+      { from: "user", text: "Gimana cara mulai pakai DEPAI?" },
+      { from: "ai", text: "Gampang. **Daftar**, buka **Settings → API Key**, tempel API key OpenRouter kamu, lalu langsung chat. Mode hemat kredit aktif otomatis." },
+    ],
+    [
+      { from: "user", text: "Apakah DEPAI AI tanpa sensor?" },
+      { from: "ai", text: "**Tidak.** DEPAI AI tetap punya batas keamanan supaya aman dipakai semua orang. Tapi soal ngoding, belajar, dan berkarya, aku siap bantu **sepenuhnya**." },
+    ],
+  ],
+  php: [
+    [
+      { from: "user", text: "Aku mau bikin AI sendiri pakai PHP, ribet nggak?" },
+      { from: "ai", text: "**Nggak ribet.** Download `depai-php-sdk.zip`, upload folder `php-sdk` ke hosting, buka di browser, lalu tempel API key AI kamu. Selesai." },
+    ],
+    [
+      { from: "user", text: "Kalau dipasang di website aku sendiri?" },
+      { from: "ai", text: "Cukup 3 baris: `require 'php-sdk/DepaiApi.php';` lalu panggil `->ask('Halo')`. Jawaban AI langsung tampil di halamanmu." },
+    ],
+  ],
+};
+
 const MCOLOR = { GET: "text-sky-500", POST: "text-emerald-500", PUT: "text-amber-500", PATCH: "text-violet-500", DELETE: "text-red-500" };
 
 const FEATURE_LINK = { "depai-studio": "/depai-studio", playground: "/playground", studio: "/code-studio", github: "/github", usage: "/usage", memory: "/memory", terminal: "/terminal" };
@@ -268,6 +293,17 @@ export default function DocsPage({ isPublic = false }) {
           </nav>
           <div className="min-w-0 space-y-6">
             {query && guides.map((g) => <article key={g.id} className="card p-5"><h2 className="text-lg font-semibold mb-2">{g.title}</h2><Markdown text={g.body.trim()} /></article>)}
+            {current && DOC_CHATS[current.id] && (
+              <section className="card p-5 grid lg:grid-cols-[1fr_minmax(0,22rem)] gap-6 items-center bg-panel/40">
+                <div>
+                  <span className="chip">Contoh percakapan</span>
+                  <h2 className="mt-3 text-xl font-semibold tracking-tight">{current.id === "php" ? "Punya AI sendiri tanpa ribet" : "Seperti ini rasanya ngobrol dengan DEPAI"}</h2>
+                  <p className="mt-2 text-sm text-mute leading-relaxed">{current.id === "php" ? "Download SDK, upload ke hosting, tempel API key — AI kamu langsung bisa dipakai orang lain." : "Tanya apa saja dalam Bahasa Indonesia. DEPAI menjawab singkat, jelas, dan mengingat konteks proyekmu."}</p>
+                  {current.id === "php" && <a href={LINKS.phpSdkDrive} target="_blank" rel="noopener noreferrer" className="btn-accent h-10 px-4 mt-4">Download depai-php-sdk.zip</a>}
+                </div>
+                <ChatPreview chats={DOC_CHATS[current.id]} className="justify-self-center" />
+              </section>
+            )}
             {current && <article className="card p-5"><h2 className="text-lg font-semibold mb-2">{current.title}</h2><Markdown text={current.body.trim()} />
               {current.id === "php"
                 ? <p className="text-xs text-mute mt-4"><a className="text-accent" href={LINKS.phpSdkDrive} target="_blank" rel="noopener noreferrer">Download depai-php-sdk.zip</a> · <a className="text-accent" href="/downloads/depai-php-sdk.zip" download>link cadangan</a></p>
