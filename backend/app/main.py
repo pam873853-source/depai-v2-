@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from app import agent as agent_mod
 
 from app.api.deps import CurrentUser
-from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api
+from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api, studio_api
 from app.core.config import settings
 from app.core.errors import DepaiError
 from app.core.logging import log, setup_logging
@@ -111,8 +111,24 @@ async def unhandled(_: Request, exc: Exception):
     return JSONResponse({"error": {"code": "internal_error", "message": "Terjadi kesalahan internal. Detail tercatat di log server.", "retryable": True}}, status_code=500)
 
 
-for r in (auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api):
+for r in (auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api, studio_api):
     app.include_router(r.router)
+
+
+@app.get("/api/docs/endpoints")
+async def docs_endpoints():
+    """Daftar endpoint API DEPAI yang benar-benar terpasang di server ini (dibaca dari OpenAPI FastAPI)."""
+    spec = app.openapi()
+    groups: dict[str, list] = {}
+    for path, ops in spec.get("paths", {}).items():
+        for method, op in ops.items():
+            if method not in ("get", "post", "put", "patch", "delete"):
+                continue
+            tag = (op.get("tags") or ["umum"])[0]
+            desc = (op.get("description") or "").strip().split("\n")[0]
+            groups.setdefault(tag, []).append({"method": method.upper(), "path": path, "summary": op.get("summary") or "",
+                                               "description": desc})
+    return {"version": spec.get("info", {}).get("version"), "groups": [{"tag": k, "endpoints": v} for k, v in sorted(groups.items())]}
 
 
 @app.get("/api/health")

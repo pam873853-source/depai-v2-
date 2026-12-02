@@ -151,3 +151,48 @@ export async function streamAgent(payload, onEvent, signal) {
   }
   if (!gotDone && !signal?.aborted) onEvent({ type: "error", message: "Koneksi terputus sebelum agent selesai." });
 }
+
+/** SSE generik untuk endpoint studio / github analyze. onEvent menerima {type, ...}. */
+export async function streamSSE(path, payload, onEvent, signal) {
+  let res;
+  try {
+    res = await fetch(BASE + path, {
+      method: "POST", credentials: "include", signal, body: JSON.stringify(payload),
+      headers: { "Content-Type": "application/json", "X-DEPAI-Client": "web", Accept: "text/event-stream" },
+    });
+  } catch (e) {
+    if (e.name !== "AbortError") onEvent({ type: "error", message: "Tidak dapat terhubung ke server DEPAI.", code: "network_error" });
+    return;
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    onEvent({ type: "error", message: data?.error?.message || `Gagal (${res.status})`, code: data?.error?.code });
+    return;
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const raw = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        for (const line of raw.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          try { onEvent(JSON.parse(line.slice(6))); } catch { /* abaikan */ }
+        }
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") onEvent({ type: "error", message: "Streaming terputus. Coba lagi.", code: "stream_interrupted" });
+  }
+}
+
+/** Kirim prompt ke halaman chat (dipakai GitHub / Code Studio → "Lanjutkan di chat"). */
+export function seedChat(text, mode = "chat") {
+  try { sessionStorage.setItem("depai-seed", JSON.stringify({ text, mode })); } catch { /* */ }
+}

@@ -52,6 +52,16 @@ export default function ChatPage() {
   const agentAbort = useRef(null);
   const setChatMode = (m) => { setChatModeState(m); setChatModeStored(m); };
   const [seed, setSeed] = useState(null);
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("depai-seed");
+      if (!raw) return;
+      sessionStorage.removeItem("depai-seed");
+      const sd = JSON.parse(raw);
+      if (sd.mode === "computer" || sd.mode === "chat") setChatMode(sd.mode);
+      setSeed({ text: sd.text, n: Date.now() });
+    } catch { /* */ }
+  }, []);
   const abortRef = useRef(null);
   const asstIdRef = useRef(null);
   const skipLoad = useRef(null);

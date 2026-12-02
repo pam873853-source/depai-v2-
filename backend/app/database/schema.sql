@@ -441,4 +441,21 @@ INSERT INTO schema_migrations (version, description)
 VALUES ('2026.12.003', 'app_settings untuk mode maintenance')
 ON CONFLICT (version) DO NOTHING;
 
+-- ---------------------------------------------------------------------
+-- 23. AI PLAYGROUND (editor kode + preview langsung)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS playgrounds (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       VARCHAR(200) NOT NULL DEFAULT 'Playground baru',
+    files       JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_playgrounds_user ON playgrounds(user_id, updated_at DESC);
+
+INSERT INTO schema_migrations (version, description)
+VALUES ('2026.12.004', 'playgrounds untuk AI Playground')
+ON CONFLICT (version) DO NOTHING;
+
 COMMIT;

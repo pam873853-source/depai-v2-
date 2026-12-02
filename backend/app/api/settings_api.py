@@ -114,20 +114,36 @@ async def remove_key(provider: str, request: Request, user=CurrentUser):
 
 
 @router.get("/usage")
-async def usage(user=CurrentUser):
+async def usage(days: int = 30, user=CurrentUser):
+    """Statistik pemakaian nyata dari tabel usage_logs (+ sisa kredit OpenRouter langsung dari API OpenRouter)."""
+    days = max(1, min(int(days or 30), 365))
+    since = f"NOW() - INTERVAL '{days} days'"
+    uid = user["id"]
     totals = await db.fetch_one(
         "SELECT COUNT(*) AS requests, COALESCE(SUM(prompt_tokens),0) AS prompt_tokens, COALESCE(SUM(completion_tokens),0) AS completion_tokens, "
-        "COALESCE(SUM(total_tokens),0) AS total_tokens, SUM(cost_usd) AS cost_usd FROM usage_logs WHERE user_id=%s", user["id"])
+        "COALESCE(SUM(total_tokens),0) AS total_tokens, SUM(cost_usd) AS cost_usd FROM usage_logs WHERE user_id=%s", uid)
+    period = await db.fetch_one(
+        "SELECT COUNT(*) AS requests, COALESCE(SUM(prompt_tokens),0) AS prompt_tokens, COALESCE(SUM(completion_tokens),0) AS completion_tokens, "
+        "COALESCE(SUM(total_tokens),0) AS total_tokens, SUM(cost_usd) AS cost_usd, AVG(latency_ms)::int AS avg_latency_ms, "
+        f"COUNT(DISTINCT conversation_id) AS conversations FROM usage_logs WHERE user_id=%s AND created_at > {since}", uid)
     by_model = await db.fetch_all(
         "SELECT model_id, COUNT(*) AS requests, SUM(total_tokens) AS tokens, SUM(cost_usd) AS cost_usd FROM usage_logs "
-        "WHERE user_id=%s GROUP BY model_id ORDER BY tokens DESC NULLS LAST LIMIT 20", user["id"])
+        f"WHERE user_id=%s AND created_at > {since} GROUP BY model_id ORDER BY tokens DESC NULLS LAST LIMIT 20", uid)
+    by_purpose = await db.fetch_all(
+        "SELECT purpose, COUNT(*) AS requests, SUM(total_tokens) AS tokens, SUM(cost_usd) AS cost_usd FROM usage_logs "
+        f"WHERE user_id=%s AND created_at > {since} GROUP BY purpose ORDER BY tokens DESC NULLS LAST", uid)
     daily = await db.fetch_all(
-        "SELECT day, SUM(requests) AS requests, SUM(total_tokens) AS tokens, SUM(cost_usd) AS cost_usd FROM v_usage_daily "
-        "WHERE user_id=%s AND day > NOW() - INTERVAL '30 days' GROUP BY day ORDER BY day", user["id"])
+        "SELECT date_trunc('day', created_at) AS day, COUNT(*) AS requests, SUM(total_tokens) AS tokens, SUM(prompt_tokens) AS prompt_tokens, "
+        f"SUM(completion_tokens) AS completion_tokens, SUM(cost_usd) AS cost_usd FROM usage_logs WHERE user_id=%s AND created_at > {since} "
+        "GROUP BY 1 ORDER BY 1", uid)
+    recent = await db.fetch_all(
+        "SELECT created_at, model_id, mode, purpose, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms "
+        "FROM usage_logs WHERE user_id=%s ORDER BY created_at DESC LIMIT 25", uid)
     credits = None
     try:
-        key = await openrouter.get_user_key(user["id"])
+        key = await openrouter.get_user_key(uid)
         credits = await openrouter.get_credits(key)
     except DepaiError:
         pass
-    return {"totals": totals, "by_model": by_model, "daily": daily, "openrouter_credits": credits}
+    return {"days": days, "totals": totals, "period": period, "by_model": by_model, "by_purpose": by_purpose, "daily": daily,
+            "recent": recent, "openrouter_credits": credits}

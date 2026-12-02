@@ -1,0 +1,149 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { BookOpen, Loader2, Search } from "lucide-react";
+import Markdown from "../components/Markdown";
+import { api } from "../services/api";
+
+const GUIDES = [
+  {
+    id: "mulai", title: "Memulai", body: `
+DEPAI adalah asisten AI yang berjalan di atas **OpenRouter**. Semua fitur memakai model AI sungguhan dan data kamu sendiri.
+
+1. Daftar / masuk, lalu buka **Settings → API Key** dan simpan API key OpenRouter kamu (disimpan terenkripsi di server).
+2. Pilih model di pemilih model (default **DEPAI V2**). Mode hemat kredit otomatis memakai model gratis lebih dulu dan pindah ke model lain bila kredit habis atau model sibuk.
+3. Mulai chat dari halaman utama, atau pakai fitur khusus di sidebar: AI Playground, AI Code Studio, GitHub, Usage Statistics.`,
+  },
+  {
+    id: "chat", title: "Chat & Computer Mode", body: `
+- **Chat**: tanya apa saja, unggah file/gambar, dan jawab dengan suara. Opsi chat (titik tiga di header): Ganti nama, Sematkan, Hapus chat.
+- **Telepon**: tombol telepon di header membuka panggilan suara — bicara langsung dan DEPAI menjawab dengan suara perempuan yang natural.
+- **Computer Mode**: aktifkan toggle *Computer* di atas kolom chat. Agent bisa menjalankan perintah di sandbox, membuat/mengedit file, clone/commit/push repo GitHub, dan menelusuri web. Log setiap langkah ditampilkan realtime.`,
+  },
+  {
+    id: "playground", title: "AI Playground", body: `
+Editor web (HTML, CSS, JavaScript) dengan **preview langsung**. Buka dari sidebar → [AI Playground](/playground).
+
+- Edit file di tab editor; preview diperbarui otomatis (centang *Auto*) atau klik **Jalankan**. Preview berjalan di iframe sandbox.
+- Output \`console.log\`, peringatan, dan error dari preview tampil di panel **Console**.
+- Tulis permintaan di panel **Asisten AI** (contoh: *buat landing page toko kopi*). AI menulis ulang file yang diperlukan langsung ke editor. **Undo AI** mengembalikan versi sebelumnya.
+- Jika ada error di console, klik **Perbaiki dengan AI** — error dikirim ke AI bersama kodenya.
+- **Simpan** menyimpan proyek ke akunmu (database), **Buka** menampilkan daftar playground tersimpan, **Download** menghasilkan satu file HTML mandiri.
+- Tambah file baru (mis. \`about.html\`, \`data.js\`) dengan ikon file di bar tab.`,
+  },
+  {
+    id: "studio", title: "AI Code Studio", body: `
+Ruang kerja untuk satu file kode. Buka dari sidebar → [AI Code Studio](/code-studio).
+
+| Aksi | Hasil |
+|---|---|
+| Jelaskan | Penjelasan alur & konsep kode |
+| Perbaiki bug | Kode yang sudah diperbaiki + daftar bug |
+| Refactor / Optimasi | Kode lebih bersih / cepat + diff |
+| Beri komentar | Kode dengan komentar & docstring |
+| Buat unit test | File test (pytest / jest, dll.) |
+| Code review / Audit keamanan | Temuan dengan tingkat keparahan |
+| Konversi | Kode dalam bahasa tujuan |
+
+- Tab **Diff** menampilkan perbedaan baris; **Terapkan** menyalin hasil ke editor.
+- **Jalankan** mengeksekusi Python atau JavaScript (Node.js) sungguhan di sandbox server (timeout 30 detik, stdin opsional). Bila gagal, klik **Perbaiki error dengan AI**.
+- Kolom instruksi bebas bisa dipakai untuk permintaan apa pun terhadap kode.`,
+  },
+  {
+    id: "github", title: "GitHub Integration", body: `
+Buka dari sidebar → [GitHub](/github).
+
+1. **Hubungkan akun**: lewat OAuth (bila diaktifkan admin) atau tempel *Personal Access Token* dengan scope \`repo\`. Token disimpan terenkripsi.
+2. **Daftar repository** milikmu tampil otomatis (bisa dicari). Repo publik siapa pun bisa dibuka dengan mengetik \`owner/repo\`.
+3. Di halaman repo: ringkasan (bahasa, commit terbaru, README), **struktur file**, pilih branch, dan buka file apa pun.
+4. **Edit & Commit**: klik *Edit* pada file, ubah, tulis pesan commit, lalu **Commit & Push** — commit dibuat langsung di GitHub atas nama akunmu.
+5. **Analisis AI**: AI membaca struktur, README, file konfigurasi (package.json, requirements.txt, dll.) dan file yang kamu centang, lalu menjawab pertanyaan atau memberi audit & saran.
+6. **Kembangkan (Computer Mode)**: membuka chat Computer Mode dengan repo sudah disiapkan; agent dapat clone, mengubah banyak file, menjalankan test, dan push.`,
+  },
+  {
+    id: "usage", title: "Usage Statistics", body: `
+Buka dari sidebar → [Usage Statistics](/usage). Semua angka berasal dari tabel \`usage_logs\` yang mencatat **setiap** permintaan ke model (token prompt, token output, biaya USD dari OpenRouter, latensi, model, dan fitur yang memakainya).
+
+- Pilih rentang 7 / 30 / 90 hari.
+- Grafik token per hari, rincian per fitur dan per model, serta 25 aktivitas terakhir.
+- **Kredit OpenRouter** dibaca langsung dari API OpenRouter memakai key kamu.`,
+  },
+  {
+    id: "hemat", title: "Tips hemat kredit", body: `
+- Biarkan **mode hemat kredit** aktif (default): model gratis dipakai lebih dulu, output dibatasi, dan riwayat chat panjang diringkas otomatis.
+- Pecah permintaan besar menjadi beberapa langkah kecil.
+- Di Playground, kirim instruksi spesifik — AI hanya menulis ulang file yang berubah.
+- Pantau pemakaian di Usage Statistics.`,
+  },
+];
+
+const MCOLOR = { GET: "text-sky-500", POST: "text-emerald-500", PUT: "text-amber-500", PATCH: "text-violet-500", DELETE: "text-red-500" };
+
+export default function DocsPage() {
+  const [q, setQ] = useState("");
+  const [sec, setSec] = useState("mulai");
+  const [ref, setRef] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.get("/api/docs/endpoints").then(setRef).catch((e) => setErr(e.message)); }, []);
+
+  const query = q.trim().toLowerCase();
+  const guides = useMemo(() => GUIDES.filter((g) => !query || (g.title + g.body).toLowerCase().includes(query)), [query]);
+  const groups = useMemo(() => (ref?.groups || []).map((g) => ({
+    ...g, endpoints: g.endpoints.filter((e) => !query || `${e.method} ${e.path} ${e.summary} ${e.description} ${g.tag}`.toLowerCase().includes(query)),
+  })).filter((g) => g.endpoints.length), [ref, query]);
+  const count = (ref?.groups || []).reduce((a, g) => a + g.endpoints.length, 0);
+  const current = query ? null : GUIDES.find((g) => g.id === sec);
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="max-w-5xl mx-auto px-4 py-6">
+        <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2"><BookOpen size={22} /> Documentation</h1>
+            <p className="text-sm text-mute mt-1">Panduan fitur DEPAI dan referensi API yang dibaca langsung dari server yang sedang berjalan.</p>
+          </div>
+          <div className="relative w-full sm:w-72">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-mute" />
+            <input className="input h-9 pl-9" placeholder="Cari dokumentasi / endpoint…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+        </div>
+        <div className="grid md:grid-cols-[200px_minmax(0,1fr)] gap-6">
+          <nav className="flex md:flex-col gap-1 overflow-x-auto md:sticky md:top-0 self-start">
+            {GUIDES.map((g) => (
+              <button key={g.id} onClick={() => { setQ(""); setSec(g.id); }} className={`shrink-0 text-left h-8 px-3 rounded-lg text-sm ${!query && sec === g.id ? "bg-panel text-ink" : "text-mute hover:text-ink hover:bg-panel"}`}>{g.title}</button>
+            ))}
+            <button onClick={() => { setQ(""); setSec("api"); }} className={`shrink-0 text-left h-8 px-3 rounded-lg text-sm ${!query && sec === "api" ? "bg-panel text-ink" : "text-mute hover:text-ink hover:bg-panel"}`}>Referensi API</button>
+          </nav>
+          <div className="min-w-0 space-y-6">
+            {query && guides.map((g) => <article key={g.id} className="card p-5"><h2 className="text-lg font-semibold mb-2">{g.title}</h2><Markdown text={g.body.trim()} /></article>)}
+            {current && <article className="card p-5"><h2 className="text-lg font-semibold mb-2">{current.title}</h2><Markdown text={current.body.trim()} />
+              <p className="text-xs text-mute mt-4">Coba sekarang: <Link className="text-accent" to={{ playground: "/playground", studio: "/code-studio", github: "/github", usage: "/usage" }[current.id] || "/"}>buka fitur</Link></p></article>}
+            {(query || sec === "api") && (
+              <section className="card p-5">
+                <h2 className="text-lg font-semibold">Referensi API</h2>
+                <p className="text-xs text-mute mt-1 mb-4">{ref ? `${count} endpoint terpasang · versi ${ref.version}` : ""} · Autentikasi memakai cookie sesi (login). Streaming memakai Server-Sent Events (<code>data: {"{json}"}</code>).</p>
+                {err && <p className="text-sm text-red-500">{err}</p>}
+                {!ref && !err && <Loader2 className="animate-spin text-mute" />}
+                {groups.map((g) => (
+                  <div key={g.tag} className="mb-5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-mute mb-1.5">{g.tag}</h3>
+                    <div className="divide-y divide-line border border-line rounded-lg">
+                      {g.endpoints.map((e) => (
+                        <div key={e.method + e.path} className="px-3 py-2 text-xs flex flex-wrap gap-x-3 gap-y-0.5">
+                          <span className={`font-mono font-semibold w-12 ${MCOLOR[e.method] || ""}`}>{e.method}</span>
+                          <code className="font-mono break-all">{e.path}</code>
+                          <span className="text-mute w-full sm:w-auto sm:ml-auto">{e.description || e.summary}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {ref && groups.length === 0 && <p className="text-sm text-mute">Tidak ada endpoint yang cocok.</p>}
+              </section>
+            )}
+            {query && !guides.length && !groups.length && <p className="text-sm text-mute">Tidak ada hasil untuk “{q}”.</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

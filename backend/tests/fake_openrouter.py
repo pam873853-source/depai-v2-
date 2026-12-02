@@ -96,6 +96,10 @@ async def completions(request: Request, authorization: str | None = Header(None)
         else:
             last_tool = tool_msgs[-1]["content"] if tool_msgs else ""
             text = f"Jawaban DEPAI untuk: {user[:60]}"
+            if "PERMINTAAN PENGGUNA" in user:
+                text = 'Halaman dibuat.\n<file path="index.html">\n<!DOCTYPE html><html><body><h1>Kopi</h1></body></html>\n</file>\n<file path="style.css">\nh1{color:brown}\n</file>'
+            if user.startswith("TUGAS:"):
+                text = 'Bug: pembagian nol.\n<result lang="python">\ndef f(x):\n    return x or 0\n</result>'
             if "CODE_DEMO" in user:
                 text = "Berikut contoh **kode**:\n\n```python\ndef halo(nama):\n    return f'Halo {nama}'\n```\n\n| Kolom | Nilai |\n|---|---|\n| a | 1 |\n"
             if "HASIL PENCARIAN WEB" in system:

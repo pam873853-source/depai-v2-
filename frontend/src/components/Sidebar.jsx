@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
-import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, ShieldCheck, Sparkles, Trash2, User, Radio, Github, Wrench } from "lucide-react";
+import { Boxes, Cpu, FolderKanban, Files, LogOut, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, Search, Settings, ShieldCheck, Sparkles, Trash2, User, Radio, Github, Wrench, AppWindow, Code2, BarChart3, BookOpen } from "lucide-react";
 import { useMaintenance } from "../hooks/useMaintenance";
 import { api } from "../services/api";
 import { useApp } from "../hooks/useApp";
@@ -79,6 +79,11 @@ export default function Sidebar({ onClose, onNewChat }) {
         </button>
         <NavLink to="/projects" className={link} onClick={onClose}><FolderKanban size={17} /> Projects</NavLink>
         <NavLink to="/files" className={link} onClick={onClose}><Files size={17} /> Files</NavLink>
+        <NavLink to="/playground" className={link} onClick={onClose}><AppWindow size={17} /> AI Playground</NavLink>
+        <NavLink to="/code-studio" className={link} onClick={onClose}><Code2 size={17} /> AI Code Studio</NavLink>
+        <NavLink to="/github" className={link} onClick={onClose}><Github size={17} /> GitHub</NavLink>
+        <NavLink to="/usage" className={link} onClick={onClose}><BarChart3 size={17} /> Usage Statistics</NavLink>
+        <NavLink to="/documentation" className={link} onClick={onClose}><BookOpen size={17} /> Documentation</NavLink>
       </nav>
 
       <div className="mt-3 px-3 text-[11px] font-medium uppercase tracking-wider text-mute">Chat History</div>
