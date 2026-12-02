@@ -53,11 +53,21 @@ export default function Composer({ onSend, onStop, streaming, model, setModel, m
     if (!SR) return;
     if (listening) { rec.current?.stop(); return; }
     const r = new SR();
-    r.lang = "id-ID"; r.interimResults = true; r.continuous = false;
+    // continuous: tidak terputus saat kamu berhenti sebentar; berhenti otomatis setelah ±2,5 dtk hening
+    r.lang = "id-ID"; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
     const base = text;
-    r.onresult = (e) => setText(base + (base ? " " : "") + [...e.results].map((x) => x[0].transcript).join(""));
-    r.onerror = (e) => { if (e.error !== "aborted") toast(e.error === "not-allowed" ? "Izin mikrofon ditolak" : "Mikrofon gagal", "error"); };
-    r.onend = () => setListening(false);
+    let idle = null;
+    r.onresult = (e) => {
+      let said = "";
+      for (const x of e.results) said += x[0].transcript + (x.isFinal ? " " : "");
+      said = said.replace(/\s+/g, " ").trim();
+      if (said) said = said[0].toUpperCase() + said.slice(1);
+      setText(base + (base && said ? " " : "") + said);
+      clearTimeout(idle);
+      idle = setTimeout(() => { try { r.stop(); } catch { /* */ } }, 2500);
+    };
+    r.onerror = (e) => { if (e.error !== "aborted" && e.error !== "no-speech") toast(e.error === "not-allowed" ? "Izin mikrofon ditolak" : "Mikrofon gagal", "error"); };
+    r.onend = () => { clearTimeout(idle); setListening(false); ta.current?.focus(); };
     rec.current = r; r.start(); setListening(true);
   };
 

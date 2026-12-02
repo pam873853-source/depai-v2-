@@ -1,13 +1,14 @@
 // Mode TELEPON DEPAI (seperti panggilan suara di Dola): ngobrol langsung pakai suara.
-// Alur: dengar (Speech Recognition bawaan browser, gratis) → DEPAI menjawab singkat (voice: true, hemat token)
-//       → dibacakan suara AI perempuan natural (Seed-TTS) → dengar lagi, terus sampai panggilan ditutup.
+// Alur: dengar (Speech Recognition, deteksi selesai bicara ±0,7 dtk) → langsung "hmm…" (audio sudah disiapkan,
+//       tanpa jeda) → jawaban DEPAI di-stream & dibacakan per kalimat SAAT MASIH DITULIS (tidak menunggu selesai)
+//       → dengar lagi. Satu suara Seed-TTS yang sama dipakai sepanjang panggilan supaya konsisten.
 // Ketuk lingkaran saat DEPAI bicara untuk memotong (barge-in) dan langsung bicara.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { Mic, MicOff, PhoneOff } from "lucide-react";
 import { streamChat } from "../services/api";
-import { speak, stopSpeaking } from "../services/tts";
+import { createSpeechQueue, prefetchSpeech, speakableText, stopSpeaking, unlockAudio } from "../services/tts";
 import { Logo } from "./Logo";
 
 const SR = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
@@ -18,6 +19,9 @@ const GREETINGS = [
   "Hai, aku di sini. Ada yang bisa aku bantu?",
   "Halo. Senang dengar suaramu, mau cerita apa nih?",
 ];
+// "hmm" diputar seketika setelah kamu selesai bicara — seperti orang asli yang sedang mikir sebelum menjawab.
+const FILLERS = ["Hmm…", "Hmm…", "Hmm, oke…", "Hmm, bentar ya…", "Hmm, gitu ya…"];
+const END_SILENCE_MS = 700; // jeda hening = kamu selesai bicara
 
 const LABEL = {
   connecting: "Menghubungkan…",
@@ -29,6 +33,26 @@ const LABEL = {
 };
 
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+// buang "hmm"/"oke" di awal jawaban AI bila filler sudah diucapkan (supaya tidak "hmm… hmm")
+const stripLeadFiller = (t) => t.replace(/^\s*(?:h+m+[.,!…\s]*|e+m+[.,!…\s]*)+/i, "");
+const isGreeting = (t) => t.split(/\s+/).length <= 3 && /^(halo|hai|hi|hello|hey|pagi|siang|sore|malam|selamat|assalam|p\b)/i.test(t.trim());
+
+/** Pecah teks yang sedang mengalir menjadi kalimat siap ucap. */
+function takeSentences(buf, first) {
+  const out = [];
+  let rest = buf;
+  for (;;) {
+    const m = rest.match(/^[\s\S]*?[.!?…]+["')\]]*(?=\s)/);
+    if (m && m[0].trim().length >= 2) { out.push(m[0]); rest = rest.slice(m[0].length); continue; }
+    // kalimat pertama panjang tanpa titik → potong di koma supaya suara cepat mulai
+    if (first && !out.length) {
+      const c = rest.match(/^[\s\S]{28,}?[,;:](?=\s)/);
+      if (c) { out.push(c[0]); rest = rest.slice(c[0].length); }
+    }
+    break;
+  }
+  return [out, rest];
+}
 
 export default function VoiceCall({ open, onClose, conversationId, model, onConversation }) {
   const [phase, setPhase] = useState("connecting");
@@ -43,13 +67,16 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
   const abort = useRef(null);
   const conv = useRef(conversationId || null);
   const turn = useRef(0);
+  const lastFiller = useRef("");
 
-  const stopRec = () => { const r = rec.current; rec.current = null; if (r) { r.onend = null; r.onresult = null; r.onerror = null; try { r.abort(); } catch { /* */ } } };
+  const stopRec = () => { const r = rec.current; rec.current = null; if (r) { r.onend = null; r.onresult = null; r.onerror = null; clearTimeout(r._silence); try { r.abort(); } catch { /* */ } } };
 
   const say = async (text) => {
     if (!alive.current) return;
     setPhase("speaking"); setReply(text);
-    try { await speak(text, "call"); } catch { /* suara gagal → tetap lanjut mendengar */ }
+    const q = createSpeechQueue("call");
+    q.push(text); q.close();
+    try { await q.done; } catch { /* suara gagal → tetap lanjut mendengar */ }
   };
 
   const listen = () => {
@@ -58,15 +85,28 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
     if (mutedRef.current) { setPhase("muted"); return; }
     if (!SR) { setPhase("error"); setErr("Browser ini belum mendukung pengenalan suara. Coba pakai Google Chrome."); return; }
     const r = new SR();
-    r.lang = "id-ID"; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
-    let finalText = "";
-    let gotAny = false;
+    r.lang = "id-ID"; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+    let text = "";
+    let done = false;
+    const finalize = () => {
+      if (done || rec.current !== r || !alive.current) return;
+      done = true;
+      clearTimeout(r._silence);
+      rec.current = null;
+      r.onend = null; r.onresult = null;
+      try { r.abort(); } catch { /* */ }
+      const t = text.trim();
+      if (t) think(t); else setTimeout(listen, 150);
+    };
     r.onresult = (e) => {
-      gotAny = true;
+      let fin = "";
       let interim = "";
-      finalText = "";
-      for (const res of e.results) (res.isFinal ? (finalText += res[0].transcript) : (interim += res[0].transcript));
-      setHeard((finalText + " " + interim).trim());
+      for (const res of e.results) (res.isFinal ? (fin += res[0].transcript + " ") : (interim += res[0].transcript));
+      text = (fin + interim).replace(/\s+/g, " ").trim();
+      setHeard(text);
+      clearTimeout(r._silence);
+      // langsung jawab begitu kamu berhenti bicara (tidak menunggu timeout bawaan browser yang lama)
+      if (text) r._silence = setTimeout(finalize, interim ? END_SILENCE_MS + 250 : END_SILENCE_MS);
     };
     r.onerror = (e) => {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -76,45 +116,67 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
     };
     r.onend = () => {
       if (rec.current !== r || !alive.current) return;
-      rec.current = null;
-      const text = finalText.trim() || (gotAny ? heardRef.current.trim() : "");
-      if (text) think(text);
-      else setTimeout(listen, 200); // hening → dengarkan lagi
+      if (text.trim()) finalize();
+      else { rec.current = null; setTimeout(listen, 120); } // hening → dengarkan lagi
     };
     rec.current = r;
     setPhase("listening"); setHeard("");
-    try { r.start(); } catch { setTimeout(listen, 400); }
+    try { r.start(); } catch { setTimeout(listen, 300); }
   };
-
-  const heardRef = useRef("");
-  useEffect(() => { heardRef.current = heard; }, [heard]);
 
   const think = async (text) => {
     if (!alive.current) return;
     const my = ++turn.current;
-    setPhase("thinking"); setHeard(text); setReply("");
+    setHeard(text); setReply("");
+    // 1) "hmm…" seketika (audio sudah disiapkan saat panggilan dimulai)
+    const q = createSpeechQueue("call");
+    const options = isGreeting(text) ? [] : FILLERS.filter((f) => f !== lastFiller.current);
+    const filler = options.length ? options[Math.floor(Math.random() * options.length)] : "";
+    if (filler) { lastFiller.current = filler; q.push(filler); }
+    setPhase(filler ? "speaking" : "thinking");
+    // 2) jawaban AI di-stream; tiap kalimat yang selesai langsung dibacakan
     const ctrl = new AbortController();
     abort.current = ctrl;
     let answer = "";
+    let pending = "";
+    let spoken = 0;
     let error = "";
+    const flush = (all) => {
+      let src = pending;
+      if (!spoken && filler) src = stripLeadFiller(src);
+      const [sentences, rest] = takeSentences(src, spoken === 0);
+      pending = rest;
+      if (all && rest.trim()) { sentences.push(rest); pending = ""; }
+      for (const s of sentences) {
+        const say1 = speakableText(s);
+        if (say1) { q.push(say1); spoken++; setPhase("speaking"); }
+      }
+    };
     await streamChat({ conversation_id: conv.current, message: text, model, mode: "normal", voice: true }, (ev) => {
+      if (my !== turn.current) return;
       if ((ev.type === "start" || ev.type === "conversation") && ev.conversation_id && !conv.current) {
         conv.current = ev.conversation_id;
         onConversation?.(ev.conversation_id, false);
       } else if (ev.type === "token") {
         answer += ev.content;
-        setReply(answer);
+        pending += ev.content;
+        setReply(filler && !spoken ? stripLeadFiller(answer) : answer);
+        flush(false);
       } else if (ev.type === "error") error = ev.message;
     }, ctrl.signal);
     abort.current = null;
     if (!alive.current || my !== turn.current) return;
+    flush(true);
     if (error && !answer.trim()) {
       setErr(error);
-      await say("Maaf, sepertinya ada gangguan. Coba ulangi sebentar lagi ya.");
+      q.push("Maaf, sepertinya ada gangguan. Coba ulangi sebentar lagi ya.");
     } else {
       setErr("");
-      await say(answer.trim() || "Hmm, aku belum menangkap maksudmu. Bisa diulang?");
+      if (!spoken) q.push(answer.trim() ? speakableText(answer) || "Aku belum menangkap maksudmu. Bisa diulang?" : "Aku belum menangkap maksudmu. Bisa diulang?");
     }
+    setPhase("speaking");
+    q.close();
+    try { await q.done; } catch { /* */ }
     if (alive.current && my === turn.current) listen();
   };
 
@@ -128,7 +190,12 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
     const t = setInterval(() => setSecs((s) => s + 1), 1000);
     (async () => {
       setPhase("connecting");
-      await say(GREETINGS[Math.floor(Math.random() * GREETINGS.length)]);
+      unlockAudio();
+      const greet = GREETINGS[Math.floor(Math.random() * GREETINGS.length)];
+      // siapkan salam + semua "hmm" sekaligus → nanti diputar tanpa menunggu server
+      prefetchSpeech([...new Set(FILLERS)]);
+      await prefetchSpeech([greet]);
+      await say(greet);
       listen();
     })();
     return () => {
@@ -143,7 +210,7 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
   }, [open]);
 
   const tapOrb = () => {
-    if (phase === "speaking") { turn.current++; stopSpeaking(); listen(); }
+    if (phase === "speaking" || phase === "thinking") { turn.current++; abort.current?.abort(); stopSpeaking(); listen(); }
     else if (phase === "muted" || phase === "error") { mutedRef.current = false; setMuted(false); setErr(""); listen(); }
   };
   const toggleMute = () => {

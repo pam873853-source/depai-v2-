@@ -8,7 +8,7 @@
 import { api } from "./api";
 
 const KEY = "depai-voice";
-const VOICE_VERSION = 2; // v2: pindah ke suara Seed-TTS (gaya Dola AI)
+const VOICE_VERSION = 3; // v2: pindah ke suara Seed-TTS (gaya Dola AI) · v3: suara AI natural jadi default lagi (bukan suara perangkat yang kaku)
 export const DEFAULT_AI_VOICE = "multi_female_cesna_v3_uranus_bigtts";
 const DEFAULTS = { autoRead: false, engine: "ai", aiVoice: DEFAULT_AI_VOICE, voiceURI: "", rate: 1, pitch: 1.1, voiceVersion: VOICE_VERSION };
 
@@ -48,7 +48,8 @@ export function loadVoiceSettings() {
   const cfg = { ...DEFAULTS, ...saved };
   // Migrasi sekali: pengguna lama (suara Gemini yang terasa kaku) dipindah ke suara baru gaya Dola.
   if ((saved.voiceVersion || 1) < VOICE_VERSION) {
-    cfg.aiVoice = DEFAULT_AI_VOICE;
+    if ((saved.voiceVersion || 1) < 2) cfg.aiVoice = DEFAULT_AI_VOICE;
+    cfg.engine = "ai"; // suara perangkat (robotik) hanya dipakai sebagai cadangan otomatis
     cfg.voiceVersion = VOICE_VERSION;
     try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch { /* */ }
   }
@@ -107,6 +108,11 @@ export function speakableText(md) {
     .replace(/\s&\s/g, " dan ")
     .replace(/\b(dll|dsb|dst)\.?(?=\s|$)/gi, (m) => ({ dll: "dan lain-lain", dsb: "dan sebagainya", dst: "dan seterusnya" })[m.replace(".", "").toLowerCase()])
     .replace(/\byg\b/gi, "yang").replace(/\btdk\b/gi, "tidak").replace(/\bgak\b/gi, "nggak")
+    .replace(/\b(utk|dgn|krn|sdh|blm|bgt)\b/gi, (m) => ({ utk: "untuk", dgn: "dengan", krn: "karena", sdh: "sudah", blm: "belum", bgt: "banget" })[m.toLowerCase()])
+    .replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1") // 1.000.000 → 1000000 (dibaca sebagai angka utuh)
+    .replace(/(\d+(?:,\d+)?)\s?%/g, "$1 persen")
+    .replace(/\bRp\.?\s?(\d+(?:,\d+)?)/g, "$1 rupiah")
+    .replace(/\bvs\.?(?=\s)/gi, "lawan")
     .split(/\n+/).map((l) => l.trim()).filter(Boolean).map(end).join(" ")
     .replace(/\s+([.,!?:;])/g, "$1")
     .replace(/([.,!?]){2,}/g, "$1")
@@ -149,16 +155,17 @@ let liveSources = [];
 function getCtx() {
   const C = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
   if (!C) return null;
-  if (!audioCtx || audioCtx.state === "closed") audioCtx = new C();
+  if (!audioCtx || audioCtx.state === "closed") audioCtx = new C({ latencyHint: "interactive" });
   if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
   return audioCtx;
 }
-// Buka kunci audio pada interaksi pertama (agar "bacakan otomatis" bisa jalan di HP/Safari).
+// Buka kunci audio pada interaksi pertama (agar "bacakan otomatis" & telepon bisa jalan di HP/Safari).
 if (typeof window !== "undefined") {
   const unlock = () => { getCtx(); window.removeEventListener("pointerdown", unlock); window.removeEventListener("keydown", unlock); };
   window.addEventListener("pointerdown", unlock);
   window.addEventListener("keydown", unlock);
 }
+export const unlockAudio = () => getCtx();
 const emit = () => window.dispatchEvent(new CustomEvent("depai:tts", { detail: currentId }));
 export const speakingId = () => currentId;
 
@@ -174,13 +181,14 @@ export function stopSpeaking() {
 
 const finish = (sid) => { if (sid === session && currentId !== null) { currentId = null; emit(); } };
 
-// ---------- engine browser
+// ---------- engine browser (cadangan terakhir — hanya bila suara AI benar-benar tidak tersedia)
 async function speakBrowser(parts, sid, cfg, lang) {
   if (!browserTtsSupported()) throw new Error("Browser ini belum mendukung suara pembacaan.");
   const voices = await getVoices();
   const voice = voices.find((v) => v.voiceURI === cfg.voiceURI) || rankVoices(voices, lang)[0] || null;
   const female = voice ? isLikelyFemale(voice) : false;
   await new Promise((resolve) => {
+    if (!parts.length) return resolve();
     parts.forEach((part, i) => {
       const u = new SpeechSynthesisUtterance(part);
       if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = lang === "id" ? "id-ID" : "en-US";
@@ -193,68 +201,73 @@ async function speakBrowser(parts, sid, cfg, lang) {
 }
 
 // ---------- engine AI (natural)
-async function fetchAudio(text, cfg, signal) {
+// Semua potongan SELALU memakai suara & kecepatan yang sama → karakter suara konsisten dari awal sampai akhir.
+const speedOf = (cfg) => Math.min(2, Math.max(0.5, Number(cfg.rate) || 1));
+const audioKey = (text, cfg) => `${cfg.aiVoice}|${speedOf(cfg).toFixed(2)}|${text}`;
+const bytesCache = new Map(); // audio mentah per teks (filler "hmm", salam, potongan yang sering dipakai)
+const BYTES_MAX = 80;
+
+async function fetchAudioOnce(text, cfg, signal) {
   const res = await fetch(api.url("/api/tts"), {
     method: "POST", credentials: "include", signal,
     headers: { "Content-Type": "application/json", "X-DEPAI-Client": "web" },
-    body: JSON.stringify({ text, voice: cfg.aiVoice, speed: Math.min(2, Math.max(0.5, Number(cfg.rate) || 1)) }),
+    body: JSON.stringify({ text, voice: cfg.aiVoice, speed: speedOf(cfg) }),
   });
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
-    throw new Error(j?.error?.message || `Suara AI gagal (${res.status})`);
+    const e = new Error(j?.error?.message || `Suara AI gagal (${res.status})`);
+    e.status = res.status;
+    throw e;
   }
   return res.arrayBuffer();
 }
 
-/** Pangkas hening di awal/akhir potongan supaya sambungan antarpotongan mulus. */
-function trimSilence(ctx, buf, threshold = 0.012) {
+/** Ambil audio dengan retry cepat (suara sama) — tidak langsung pindah ke suara lain yang terdengar kaku. */
+async function fetchAudio(text, cfg, signal) {
+  const key = audioKey(text, cfg);
+  if (bytesCache.has(key)) return bytesCache.get(key).slice(0);
+  let last;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const ab = await fetchAudioOnce(text, cfg, signal);
+      bytesCache.set(key, ab.slice(0));
+      while (bytesCache.size > BYTES_MAX) bytesCache.delete(bytesCache.keys().next().value);
+      return ab;
+    } catch (e) {
+      last = e;
+      if (e.name === "AbortError" || e.status === 401 || e.status === 402 || e.status === 400) throw e;
+      await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      if (signal?.aborted) throw e;
+    }
+  }
+  throw last;
+}
+
+/** Siapkan audio lebih awal (mis. "hmm" & salam telepon) supaya bisa diputar tanpa jeda. */
+export function prefetchSpeech(texts) {
+  const cfg = loadVoiceSettings();
+  if (cfg.engine === "browser") return Promise.resolve();
+  return Promise.allSettled(texts.map((t) => fetchAudio(t, cfg)));
+}
+
+/** Pangkas hening panjang di awal/akhir potongan — dengan bantalan cukup agar awal/akhir kata tidak terpotong. */
+function trimSilence(ctx, buf, threshold = 0.004) {
   const data = buf.getChannelData(0);
   let s = 0;
   let e = data.length - 1;
   while (s < e && Math.abs(data[s]) < threshold) s++;
   while (e > s && Math.abs(data[e]) < threshold) e--;
-  const pad = Math.floor(buf.sampleRate * 0.03);
-  s = Math.max(0, s - pad);
-  e = Math.min(data.length, e + pad);
+  s = Math.max(0, s - Math.floor(buf.sampleRate * 0.06));
+  e = Math.min(data.length, e + Math.floor(buf.sampleRate * 0.12));
   if (e - s < buf.sampleRate * 0.1) return buf;
   const out = ctx.createBuffer(buf.numberOfChannels, e - s, buf.sampleRate);
   for (let ch = 0; ch < buf.numberOfChannels; ch++) out.copyToChannel(buf.getChannelData(ch).subarray(s, e), ch);
   return out;
 }
 
-const GAP = 0.16; // jeda napas natural antarpotongan (detik)
-const FADE = 0.012;
-
-/** Putar semua potongan back-to-back di timeline Web Audio (tanpa jeda patah-patah). */
-async function speakAIWebAudio(ctx, parts, sid, cfg, signal) {
-  const decoded = [];
-  const get = (i) => (decoded[i] ||= fetchAudio(parts[i], cfg, signal)
-    .then((ab) => ctx.decodeAudioData(ab))
-    .then((b) => trimSilence(ctx, b)));
-  let t = 0;
-  let lastEnd = Promise.resolve();
-  for (let i = 0; i < parts.length; i++) {
-    if (sid !== session) return;
-    const buf = await get(i);
-    for (let k = 1; k <= 2 && i + k < parts.length; k++) get(i + k).catch(() => {}); // siapkan 2 potongan berikutnya
-    if (sid !== session) return;
-    const src = ctx.createBufferSource();
-    const gain = ctx.createGain();
-    src.buffer = buf;
-    src.connect(gain).connect(ctx.destination);
-    const start = Math.max(t, ctx.currentTime + 0.03);
-    const end = start + buf.duration;
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(1, start + FADE);
-    gain.gain.setValueAtTime(1, Math.max(start + FADE, end - FADE * 2));
-    gain.gain.linearRampToValueAtTime(0, end);
-    lastEnd = new Promise((resolve) => { src.onended = () => { liveSources = liveSources.filter((x) => x !== src); resolve(); }; });
-    liveSources.push(src);
-    src.start(start);
-    t = end + GAP;
-  }
-  await lastEnd;
-}
+const FADE_IN = 0.006;
+const FADE_OUT = 0.03;
+const gapAfter = (text) => (/[,;:]$/.test(text) ? 0.06 : /[…]$|\.\.\.$/.test(text) ? 0.22 : 0.14); // jeda napas natural
 
 // cadangan bila Web Audio tidak tersedia
 function playBlob(ab, sid) {
@@ -269,50 +282,127 @@ function playBlob(ab, sid) {
   });
 }
 
-async function speakAI(parts, sid, cfg) {
+/**
+ * Antrean suara streaming: teks bisa ditambahkan sedikit demi sedikit (push) sambil jawaban AI masih mengalir.
+ * Audio diambil paralel lebih dulu, lalu diputar berurutan di satu timeline Web Audio tanpa jeda patah-patah.
+ * Teks yang menumpuk saat audio sebelumnya belum siap digabung jadi satu potongan → intonasi lebih mengalir.
+ */
+export function createSpeechQueue(id = "x") {
+  stopSpeaking();
+  const cfg = loadVoiceSettings();
+  const sid = session;
   aborter = new AbortController();
   const signal = aborter.signal;
-  const ctx = getCtx();
-  if (ctx && ctx.state !== "running") {
-    await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
-  }
-  // Web Audio hanya bila benar-benar aktif (browser bisa memblokir audio sebelum ada interaksi pengguna)
-  if (ctx && ctx.state === "running") return speakAIWebAudio(ctx, parts, sid, cfg, signal);
-  const fetches = [];
-  const get = (i) => (fetches[i] ||= fetchAudio(parts[i], cfg, signal));
-  for (let i = 0; i < parts.length; i++) {
-    if (sid !== session) return;
-    const ab = await get(i);
-    if (i + 1 < parts.length) get(i + 1).catch(() => {});
-    await playBlob(ab, sid);
-  }
+  const items = []; // { text, audio: Promise|null }
+  let closed = false;
+  let failed = false;
+  let wake = null;
+  const notify = () => { const w = wake; wake = null; w?.(); };
+  const MERGE_MAX = 320;
+  const AHEAD = 2;
+  let playIdx = 0;
+  currentId = id;
+  emit();
+
+  const startFetch = () => {
+    for (let i = playIdx; i < items.length && i < playIdx + AHEAD; i++) {
+      if (!items[i].audio) {
+        items[i].audio = fetchAudio(items[i].text, cfg, signal);
+        items[i].audio.catch(() => {});
+      }
+    }
+  };
+
+  const push = (text) => {
+    const t = (text || "").replace(/\s+/g, " ").trim();
+    if (!t || closed || sid !== session) return;
+    const last = items[items.length - 1];
+    if (last && !last.audio && (last.text + " " + t).length <= MERGE_MAX) last.text = `${last.text} ${t}`;
+    else items.push({ text: t, audio: null });
+    startFetch();
+    notify();
+  };
+  const close = () => { closed = true; notify(); };
+
+  const lang = () => (/\b(yang|dan|di|ini|itu|untuk|dengan|kamu|saya|tidak|bisa|aku|ada)\b/i.test(items.map((x) => x.text).join(" ")) ? "id" : "en");
+
+  const run = async () => {
+    if (cfg.engine === "browser") {
+      while (sid === session) {
+        if (playIdx < items.length) { await speakBrowser([items[playIdx++].text], sid, cfg, lang()); continue; }
+        if (closed) break;
+        await new Promise((r) => { wake = r; });
+      }
+      return;
+    }
+    const ctx = getCtx();
+    if (ctx && ctx.state !== "running") await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+    const useWA = ctx && ctx.state === "running";
+    let t = 0;
+    let lastEnd = Promise.resolve();
+    while (sid === session) {
+      if (playIdx >= items.length) {
+        if (closed) break;
+        await new Promise((r) => { wake = r; });
+        continue;
+      }
+      const item = items[playIdx];
+      startFetch();
+      let ab;
+      try {
+        ab = await item.audio;
+      } catch (e) {
+        if (sid !== session || e.name === "AbortError") return;
+        failed = true;
+        window.dispatchEvent(new CustomEvent("depai:tts-fallback", { detail: e.message }));
+        if (!browserTtsSupported()) throw e;
+        await lastEnd;
+        // suara AI benar-benar tidak tersedia → sisa teks dibacakan suara perangkat (sekali pindah, tidak bolak-balik)
+        const rest = () => items.slice(playIdx).map((x) => x.text);
+        while (sid === session) {
+          const r = rest();
+          playIdx = items.length;
+          if (r.length) await speakBrowser(r, sid, cfg, lang());
+          else if (closed) break;
+          else await new Promise((res) => { wake = res; });
+        }
+        return;
+      }
+      playIdx++;
+      startFetch();
+      if (sid !== session) return;
+      if (!useWA) { await playBlob(ab, sid); continue; }
+      const buf = trimSilence(ctx, await ctx.decodeAudioData(ab));
+      if (sid !== session) return;
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      src.buffer = buf;
+      src.connect(gain).connect(ctx.destination);
+      const start = Math.max(t, ctx.currentTime + 0.02);
+      const end = start + buf.duration;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(1, start + FADE_IN);
+      gain.gain.setValueAtTime(1, Math.max(start + FADE_IN, end - FADE_OUT));
+      gain.gain.linearRampToValueAtTime(0, end);
+      lastEnd = new Promise((resolve) => { src.onended = () => { liveSources = liveSources.filter((x) => x !== src); resolve(); }; });
+      liveSources.push(src);
+      src.start(start);
+      t = end + gapAfter(item.text);
+    }
+    await lastEnd;
+  };
+
+  const done = run().finally(() => finish(sid));
+  return { push, close, done, get failed() { return failed; }, get active() { return sid === session; } };
 }
 
 /** Bacakan teks dengan suara perempuan. id = penanda pesan (untuk tombol play/stop). */
 export async function speak(md, id = "x") {
-  stopSpeaking();
   const text = speakableText(md);
-  if (!text) return;
-  const cfg = loadVoiceSettings();
-  const lang = /\b(yang|dan|di|ini|itu|untuk|dengan|kamu|saya|tidak|bisa|aku|ada)\b/i.test(text) ? "id" : "en";
-  const sid = session;
-  currentId = id;
-  emit();
-  try {
-    if (cfg.engine !== "browser") {
-      // potongan pertama pendek supaya suara cepat mulai; sisanya panjang agar intonasi mengalir
-      const parts = chunks(text, 900, 220);
-      try {
-        await speakAI(parts, sid, cfg);
-        return;
-      } catch (e) {
-        if (sid !== session || e.name === "AbortError") return;
-        window.dispatchEvent(new CustomEvent("depai:tts-fallback", { detail: e.message }));
-        if (!browserTtsSupported()) throw e;
-      }
-    }
-    await speakBrowser(chunks(text, 180), sid, cfg, lang);
-  } finally {
-    finish(sid);
-  }
+  if (!text) { stopSpeaking(); return; }
+  const q = createSpeechQueue(id);
+  // potongan pertama pendek supaya suara cepat mulai; sisanya per beberapa kalimat agar intonasi mengalir & konsisten
+  chunks(text, 420, 140).forEach((p) => q.push(p));
+  q.close();
+  await q.done;
 }
