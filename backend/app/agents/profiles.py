@@ -153,6 +153,8 @@ FAMILIES = {
 
 def _usable(m: dict) -> bool:
     mid = m.get("id", "")
+    if any(k in mid.lower() for k in ("toolcall", "tool-call", "tool_call", "xlam", "embed", "rerank")):
+        return False  # model khusus tool call / embedding tidak bisa dipakai untuk chat biasa
     return ":batch" not in mid and "guard" not in mid and "text" in ((m.get("architecture") or {}).get("output_modalities") or ["text"])
 
 

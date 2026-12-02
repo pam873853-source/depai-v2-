@@ -18,13 +18,31 @@ from app.core.config import settings
 from app.core.errors import ProviderError
 from app.core.logging import log
 
-# urutan model gratis yang disukai (kualitas baik + mendukung tools)
+# urutan model gratis yang disukai (model chat umum berkualitas baik + mendukung tools)
 FREE_PATTERNS = (
-    "deepseek/deepseek-chat*:free", "deepseek/deepseek-v3*:free", "qwen/qwen3*:free", "google/gemini-*:free",
-    "meta-llama/llama-4*:free", "openai/gpt-oss*:free", "z-ai/*:free", "moonshotai/*:free", "mistralai/*:free",
-    "deepseek/*:free", "meta-llama/*:free", "qwen/*:free", "*:free",
+    "deepseek/deepseek-chat*:free", "deepseek/deepseek-v3*:free", "google/gemma-4-31b*:free", "nvidia/nemotron-3-ultra*:free",
+    "qwen/qwen3*:free", "google/gemini-*:free", "meta-llama/llama-4*:free", "openai/gpt-oss*:free", "z-ai/*:free",
+    "moonshotai/*:free", "baidu/ernie-*:free", "nvidia/nemotron-3.5-super*:free", "google/gemma-4*:free",
+    "mistralai/*:free", "deepseek/*:free", "meta-llama/*:free", "qwen/*:free", "nvidia/nemotron*:free", "google/gemma*:free",
 )
-FALLBACK_CODES = {"insufficient_credits", "rate_limit", "model_unavailable", "provider_down", "provider_error", "forbidden"}
+# model khusus (bukan chat umum) — mis. "scaledown/toolcall" hanya bisa membalas tool call → error di chat biasa
+BLOCK_PATTERNS = ("*toolcall*", "*tool-call*", "*tool_call*", "*function*", "*xlam*", "*guard*", "*embed*", "*rerank*",
+                  "*moderat*", "*classif*", "*-tts*", "*seed-tts*", "*whisper*", "*transcri*", "*router*", "*:batch*")
+_SIZE = re.compile(r"(\d+(?:\.\d+)?)b\b", re.I)
+
+
+def blocked(model_id: str) -> bool:
+    return any(fnmatch.fnmatch(model_id.lower(), p) for p in BLOCK_PATTERNS)
+
+
+def _size_b(model_id: str) -> float:
+    """Perkiraan ukuran model (miliar parameter) dari namanya; tidak diketahui = dianggap sedang."""
+    sizes = [float(x) for x in _SIZE.findall(model_id)]
+    return max(sizes) if sizes else 30.0
+
+
+FALLBACK_CODES = {"insufficient_credits", "rate_limit", "model_unavailable", "provider_down", "provider_error", "forbidden",
+                  "bad_request"}  # bad_request: model menolak format permintaan → coba model lain
 MAX_CHAIN = 4
 
 
@@ -34,7 +52,7 @@ def enabled() -> bool:
 
 def _usable(m: dict, need_tools: bool) -> bool:
     mid = m.get("id", "")
-    if ":batch" in mid or "guard" in mid or "-tts" in mid or "seed-tts" in mid:
+    if blocked(mid):
         return False
     if "text" not in ((m.get("architecture") or {}).get("output_modalities") or ["text"]):
         return False
@@ -61,7 +79,9 @@ def free_models(models: list[dict], need_tools: bool = True) -> list[str]:
         for m in usable:
             if fnmatch.fnmatch(m["id"], pat) and m["id"] not in out:
                 out.append(m["id"])
-    return out
+    # model gratis lain yang belum dikenal: yang besar dulu, model mini (< 7B) paling akhir
+    rest = sorted((m for m in usable if m["id"] not in out), key=lambda m: -_size_b(m["id"]))
+    return out + [m["id"] for m in rest if _size_b(m["id"]) >= 7] + [m["id"] for m in rest if _size_b(m["id"]) < 7]
 
 
 def cheapest_paid(models: list[dict], patterns: tuple[str, ...], need_tools: bool = True) -> list[str]:

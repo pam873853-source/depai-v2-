@@ -89,3 +89,22 @@ def test_chat_non_stream_fallback():
 def test_output_cap():
     assert credit_saver.output_cap("depai-v2.0", 16000) == 4000
     assert credit_saver.output_cap("depai-v2", 4096) == 1500
+
+
+def test_special_toolcall_models_are_never_picked():
+    models = [
+        {"id": "scaledown/toolcall:free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]},
+        {"id": "liquid/lfm-3-1.7b:free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]},
+        {"id": "acme/unknown-70b:free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]},
+        {"id": "google/gemma-4-31b-it:free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]},
+    ]
+    free = credit_saver.free_models(models)
+    assert "scaledown/toolcall:free" not in free
+    assert free == ["google/gemma-4-31b-it:free", "acme/unknown-70b:free", "liquid/lfm-3-1.7b:free"]
+    assert credit_saver.primary(PROFILES["depai-v2"], models) == "google/gemma-4-31b-it:free"
+
+
+def test_bad_request_falls_back_to_next_model():
+    f = FakeOR({"scaledown/x": lambda p: _err("bad_request"), "good:free": lambda p: [{"choices": [{"delta": {"content": "ok"}}]}]})
+    out = asyncio.run(_collect(credit_saver.stream(f, "k", {}, ["scaledown/x", "good:free"])))
+    assert out[-1]["choices"][0]["delta"]["content"] == "ok"
