@@ -54,7 +54,9 @@ def test_tts_seed_falls_back_to_gemini(monkeypatch):
         return httpx.Response(200, content=WAV, headers={"content-type": "audio/wav"})
     _patch(monkeypatch, handler)
     r = asyncio.run(tts_api.speak(tts_api.TTSIn(text="tes"), user={"id": 1}))
-    assert r.media_type == "audio/wav" and seen[1]["voice"] in tts_api.GEMINI_VOICES and seen[1]["response_format"] == "wav"
+    # suara Cesna dicoba ulang dulu (suara sama), baru pindah ke cadangan
+    assert seen[0]["model"] == seen[1]["model"] == tts_api.SEED_MODEL and seen[0]["voice"] == seen[1]["voice"]
+    assert r.media_type == "audio/wav" and seen[2]["voice"] in tts_api.GEMINI_VOICES and seen[2]["response_format"] == "wav"
 
 
 def test_tts_gemini_voice_still_supported(monkeypatch):

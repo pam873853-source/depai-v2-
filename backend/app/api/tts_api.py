@@ -40,8 +40,9 @@ SEED_VOICES = {
     "multi_female_rahayu_v3_uranus_bigtts": "Dewi — suara cewek Indonesia",
 }
 SEED_INSTRUCTIONS = os.getenv("TTS_SEED_INSTRUCTIONS", (
-    "Ngobrol santai seperti cewek muda yang ramah dan hangat sedang bicara dengan teman dekat. "
-    "Intonasi mengalir natural dan ekspresif, tersenyum dalam suara, tempo sedang, tidak kaku dan tidak seperti membaca."))
+    "Ngobrol santai seperti cewek muda yang ramah dan hangat sedang menelepon teman dekat. "
+    "Suara lembut dan halus, intonasi mengalir natural naik-turun, kalimat disambung mulus tanpa jeda kaku, "
+    "tersenyum dalam suara, tempo sedang dan santai, tidak datar, tidak kaku, dan tidak seperti membaca teks."))
 
 # ---- Gemini TTS (cadangan & pilihan suara lama)
 GEMINI_VOICES = {
@@ -87,7 +88,8 @@ def _attempts(voice: str, speed: float) -> list[dict]:
         seed["speed"] = round(speed, 2)
     gem_voice = voice if voice in GEMINI_VOICES else GEMINI_FALLBACK_VOICE
     gem = [{"model": m, "voice": gem_voice, "response_format": "wav", "instructions": INSTRUCTIONS} for m in MODELS]
-    return gem + [seed] if voice in GEMINI_VOICES else [seed] + gem
+    # Seed dicoba 2x dengan suara yang SAMA dulu — supaya suara tidak tiba-tiba berganti ke suara cadangan
+    return gem + [seed] if voice in GEMINI_VOICES else [seed, {**seed, "_retry": True}] + gem
 
 
 @router.get("/voices")
@@ -110,7 +112,10 @@ async def speak(body: TTSIn, user=CurrentUser):
     api_key = await openrouter.get_user_key(user["id"])
     last: ProviderError | None = None
     async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=15)) as c:
+        last_status = 0
         for attempt in _attempts(voice, speed):
+            if attempt.pop("_retry", False) and last_status in (400, 404, 422):
+                continue  # model/suara memang tidak tersedia → tidak perlu diulang
             payload = {**attempt, "input": text}
             try:
                 r = await c.post(f"{settings.openrouter_base_url}/audio/speech", headers=openrouter._headers(api_key), json=payload)
@@ -124,6 +129,7 @@ async def speak(body: TTSIn, user=CurrentUser):
                 while len(_CACHE) > _CACHE_MAX:
                     _CACHE.popitem(last=False)
                 return Response(r.content, media_type=mtype, headers={"Cache-Control": "private, max-age=86400"})
+            last_status = r.status_code
             last = openrouter.friendly_error(r.status_code if r.status_code != 200 else 502, r.text[:2000])
             if r.status_code in (401, 402):
                 break  # key/kredit bermasalah: model lain juga akan gagal

@@ -206,24 +206,45 @@ async function fetchAudio(text, cfg, signal) {
   return res.arrayBuffer();
 }
 
-/** Pangkas hening di awal/akhir potongan supaya sambungan antarpotongan mulus. */
-function trimSilence(ctx, buf, threshold = 0.012) {
+/** Pangkas hening panjang di awal/akhir potongan — lembut, supaya awal/akhir kata & napas tidak ikut terpotong. */
+function trimSilence(ctx, buf, threshold = 0.004) {
   const data = buf.getChannelData(0);
   let s = 0;
   let e = data.length - 1;
   while (s < e && Math.abs(data[s]) < threshold) s++;
   while (e > s && Math.abs(data[e]) < threshold) e--;
-  const pad = Math.floor(buf.sampleRate * 0.03);
-  s = Math.max(0, s - pad);
-  e = Math.min(data.length, e + pad);
+  const pad = Math.floor(buf.sampleRate * 0.09);
+  s = Math.max(0, s - Math.floor(pad * 0.7));
+  e = Math.min(data.length, e + pad * 2); // ekor kalimat (suara meluruh) dibiarkan utuh
   if (e - s < buf.sampleRate * 0.1) return buf;
   const out = ctx.createBuffer(buf.numberOfChannels, e - s, buf.sampleRate);
   for (let ch = 0; ch < buf.numberOfChannels; ch++) out.copyToChannel(buf.getChannelData(ch).subarray(s, e), ch);
   return out;
 }
 
-const GAP = 0.16; // jeda napas natural antarpotongan (detik)
-const FADE = 0.012;
+const GAP = 0.22; // jeda napas natural antarpotongan (detik)
+const FADE = 0.025;
+
+/** Samakan kekerasan suara tiap potongan (RMS) supaya tidak naik-turun tiba-tiba. */
+function loudnessGain(buf) {
+  const d = buf.getChannelData(0);
+  let sum = 0; let n = 0; let peak = 0;
+  for (let i = 0; i < d.length; i += 4) { const v = Math.abs(d[i]); if (v > 0.01) { sum += v * v; n++; } if (v > peak) peak = v; }
+  if (!n || !peak) return 1;
+  const rms = Math.sqrt(sum / n);
+  return Math.min(1.6, 0.16 / rms, 0.95 / peak, 4) || 1;
+}
+
+let master = null;
+function out(ctx) {
+  // kompresor lembut: puncak suara dihaluskan, suara pelan tetap jelas (lebih "halus" di speaker HP)
+  if (master && master.context === ctx) return master;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -20; comp.knee.value = 24; comp.ratio.value = 2.5; comp.attack.value = 0.008; comp.release.value = 0.25;
+  comp.connect(ctx.destination);
+  master = comp;
+  return comp;
+}
 
 /** Putar semua potongan back-to-back di timeline Web Audio (tanpa jeda patah-patah). */
 async function speakAIWebAudio(ctx, parts, sid, cfg, signal) {
@@ -241,12 +262,13 @@ async function speakAIWebAudio(ctx, parts, sid, cfg, signal) {
     const src = ctx.createBufferSource();
     const gain = ctx.createGain();
     src.buffer = buf;
-    src.connect(gain).connect(ctx.destination);
+    src.connect(gain).connect(out(ctx));
+    const level = loudnessGain(buf);
     const start = Math.max(t, ctx.currentTime + 0.03);
     const end = start + buf.duration;
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(1, start + FADE);
-    gain.gain.setValueAtTime(1, Math.max(start + FADE, end - FADE * 2));
+    gain.gain.linearRampToValueAtTime(level, start + FADE);
+    gain.gain.setValueAtTime(level, Math.max(start + FADE, end - FADE * 3));
     gain.gain.linearRampToValueAtTime(0, end);
     lastEnd = new Promise((resolve) => { src.onended = () => { liveSources = liveSources.filter((x) => x !== src); resolve(); }; });
     liveSources.push(src);
@@ -288,12 +310,15 @@ async function speakAI(parts, sid, cfg) {
   }
 }
 
-/** Bacakan teks dengan suara perempuan. id = penanda pesan (untuk tombol play/stop). */
+export const CALL_VOICE = DEFAULT_AI_VOICE; // suara telepon: selalu Cesna
+
+/** Bacakan teks dengan suara perempuan. id = penanda pesan (untuk tombol play/stop). id "call" = mode telepon. */
 export async function speak(md, id = "x") {
   stopSpeaking();
   const text = speakableText(md);
   if (!text) return;
-  const cfg = loadVoiceSettings();
+  const call = id === "call";
+  const cfg = call ? { ...loadVoiceSettings(), engine: "ai", aiVoice: CALL_VOICE, rate: 1 } : loadVoiceSettings();
   const lang = /\b(yang|dan|di|ini|itu|untuk|dengan|kamu|saya|tidak|bisa|aku|ada)\b/i.test(text) ? "id" : "en";
   const sid = session;
   currentId = id;
@@ -301,9 +326,15 @@ export async function speak(md, id = "x") {
   try {
     if (cfg.engine !== "browser") {
       // potongan pertama pendek supaya suara cepat mulai; sisanya panjang agar intonasi mengalir
-      const parts = chunks(text, 900, 220);
+      // telepon: jawaban dibacakan utuh dalam satu tarikan (intonasi mengalir, tidak patah di tengah)
+      const parts = call ? chunks(text, 1500, 1500) : chunks(text, 900, 220);
       try {
-        await speakAI(parts, sid, cfg);
+        try {
+          await speakAI(parts, sid, cfg);
+        } catch (e) {
+          if (!call || sid !== session || e.name === "AbortError") throw e;
+          await speakAI(parts, sid, cfg); // coba sekali lagi dengan suara Cesna yang sama sebelum pindah ke cadangan
+        }
         return;
       } catch (e) {
         if (sid !== session || e.name === "AbortError") return;
