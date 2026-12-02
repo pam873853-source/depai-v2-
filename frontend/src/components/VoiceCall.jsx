@@ -1,13 +1,13 @@
 // Mode TELEPON DEPAI (seperti panggilan suara di Dola): ngobrol langsung pakai suara.
 // Alur: dengar (Speech Recognition bawaan browser, gratis) → DEPAI menjawab singkat (voice: true, hemat token)
-//       → dibacakan suara AI perempuan natural (Seed-TTS) → dengar lagi, terus sampai panggilan ditutup.
+//       → dibacakan suara AI cewek muda natural (Seed-TTS, suara bisa dipilih) → dengar lagi, terus sampai panggilan ditutup.
 // Ketuk lingkaran saat DEPAI bicara untuk memotong (barge-in) dan langsung bicara.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { Mic, MicOff, PhoneOff } from "lucide-react";
+import { Check, ChevronDown, Mic, MicOff, PhoneOff } from "lucide-react";
 import { streamChat } from "../services/api";
-import { speak, stopSpeaking } from "../services/tts";
+import { CALL_VOICES, CALL_VOICE_SAMPLE, getCallVoice, setCallVoice, speak, stopSpeaking } from "../services/tts";
 import { Logo } from "./Logo";
 
 const SR = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
@@ -37,6 +37,8 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
   const [err, setErr] = useState("");
   const [muted, setMuted] = useState(false);
   const [secs, setSecs] = useState(0);
+  const [voiceId, setVoiceId] = useState(getCallVoice);
+  const [picker, setPicker] = useState(false);
   const alive = useRef(false);
   const mutedRef = useRef(false);
   const rec = useRef(null);
@@ -110,10 +112,10 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
     if (!alive.current || my !== turn.current) return;
     if (error && !answer.trim()) {
       setErr(error);
-      await say("Maaf, sepertinya ada gangguan. Coba ulangi sebentar lagi ya.");
+      await say("Aduh, kayaknya lagi ada gangguan nih. Coba ulangi bentar lagi ya.");
     } else {
       setErr("");
-      await say(answer.trim() || "Hmm, aku belum menangkap maksudmu. Bisa diulang?");
+      await say(answer.trim() || "Hmm, aku belum nangkep maksudmu. Bisa diulang?");
     }
     if (alive.current && my === turn.current) listen();
   };
@@ -153,6 +155,15 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
     else if (phase === "muted" || phase === "listening") listen();
   };
   const hangUp = () => { onClose?.(conv.current); };
+  // ganti suara telepon langsung dari layar panggilan + dengarkan contohnya
+  const pickVoice = async (id) => {
+    setCallVoice(id); setVoiceId(id);
+    const my = ++turn.current;
+    stopRec(); abort.current?.abort(); stopSpeaking();
+    await say(CALL_VOICE_SAMPLE);
+    if (alive.current && my === turn.current) listen();
+  };
+  const voiceName = (CALL_VOICES.find((v) => v.id === voiceId) || CALL_VOICES[0]).name;
 
   if (!open) return null;
   const active = phase === "speaking" || phase === "listening";
@@ -163,8 +174,24 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
       <div className="w-full flex items-center justify-between px-5 pt-[max(1.25rem,env(safe-area-inset-top))]">
         <span className="text-sm text-white/60 tabular-nums">{fmt(secs)}</span>
         <span className="text-sm font-medium tracking-wide">DEPAI · Telepon</span>
-        <span className="w-10" />
+        <button type="button" onClick={() => setPicker((p) => !p)} aria-expanded={picker} aria-label="Pilih suara telepon"
+          className="flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/20 px-3 py-1 text-xs">
+          Suara: {voiceName} <ChevronDown size={14} />
+        </button>
       </div>
+      {picker && (
+        <div className="absolute right-4 top-[calc(max(1.25rem,env(safe-area-inset-top))+2.25rem)] z-10 w-72 max-w-[calc(100vw-2rem)] rounded-2xl bg-[#1d1840]/95 backdrop-blur border border-white/10 p-2 shadow-2xl">
+          <p className="px-2 pt-1 pb-2 text-xs text-white/60">Pilih suara — ketuk untuk dengar contohnya</p>
+          {CALL_VOICES.map((v) => (
+            <button key={v.id} type="button" onClick={() => pickVoice(v.id)}
+              className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left hover:bg-white/10 ${v.id === voiceId ? "bg-white/10" : ""}`}>
+              <span><span className="block text-sm font-medium">{v.name}</span><span className="block text-xs text-white/60">{v.desc}</span></span>
+              {v.id === voiceId && <Check size={16} className="shrink-0 text-violet-300" />}
+            </button>
+          ))}
+          <button type="button" onClick={() => setPicker(false)} className="mt-1 w-full rounded-xl py-2 text-xs text-white/70 hover:bg-white/10">Selesai</button>
+        </div>
+      )}
 
       <div className="flex-1 w-full flex flex-col items-center justify-center px-6">
         <button type="button" onClick={tapOrb} className="relative h-56 w-56 sm:h-64 sm:w-64 grid place-items-center rounded-full outline-none focus-visible:ring-4 focus-visible:ring-white/30"

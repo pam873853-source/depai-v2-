@@ -16,7 +16,11 @@ export const AI_VOICES = [
   { id: "multi_female_cesna_v3_uranus_bigtts", label: "Cesna — hangat, lembut & ramah (disarankan)", group: "dola" },
   { id: "multi_female_vv_xi_v3_uranus_bigtts", label: "Vivi — suara khas asisten Dola, muda & ceria", group: "dola" },
   { id: "multi_female_bv164_v3_uranus_bigtts", label: "Crew — natural & hidup", group: "dola" },
-  { id: "multi_female_bv161dialogue_v3_uranus_bigtts", label: "Sylvia — muda, santai seperti ngobrol", group: "dola" },
+  { id: "multi_female_bv161dialogue_v3_uranus_bigtts", label: "Sylvia — cewek muda, santai seperti ngobrol", group: "dola" },
+  { id: "multi_female_cesnaoc_v3_uranus_bigtts", label: "Oca — cewek muda Indonesia, ringan & akrab", group: "dola" },
+  { id: "multi_female_cesnaft_v3_uranus_bigtts", label: "Nia — cewek muda Indonesia, lembut & santai", group: "dola" },
+  { id: "multi_female_emohindunlia_v3_uranus_bigtts", label: "Lia — ekspresif & penuh rasa", group: "dola" },
+  { id: "multi_female_csputrisyahfitri_v3_uranus_bigtts", label: "Putri — ramah", group: "dola" },
   { id: "multi_female_f20_v3_uranus_bigtts", label: "Chloe — enerjik & ceria", group: "dola" },
   { id: "multi_female_phulia_v3_uranus_bigtts", label: "Phulia — riang & ekspresif", group: "dola" },
   { id: "multi_female_keziaoktaviana_v3_uranus_bigtts", label: "Kezia", group: "dola" },
@@ -197,7 +201,7 @@ async function fetchAudio(text, cfg, signal) {
   const res = await fetch(api.url("/api/tts"), {
     method: "POST", credentials: "include", signal,
     headers: { "Content-Type": "application/json", "X-DEPAI-Client": "web" },
-    body: JSON.stringify({ text, voice: cfg.aiVoice, speed: Math.min(2, Math.max(0.5, Number(cfg.rate) || 1)) }),
+    body: JSON.stringify({ text, voice: cfg.aiVoice, speed: Math.min(2, Math.max(0.5, Number(cfg.rate) || 1)), style: cfg.style || "chat" }),
   });
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
@@ -310,7 +314,24 @@ async function speakAI(parts, sid, cfg) {
   }
 }
 
-export const CALL_VOICE = DEFAULT_AI_VOICE; // suara telepon: selalu Cesna
+// Suara telepon: dipilih langsung di layar telepon. Default Sylvia — suara "dialogue" cewek muda untuk obrolan
+// sehari-hari (Cesna aslinya suara tipe customer service, jadi lebih formal/kaku untuk ngobrol santai).
+export const CALL_VOICES = [
+  { id: "multi_female_bv161dialogue_v3_uranus_bigtts", name: "Sylvia", desc: "Cewek muda, santai ngobrol sehari-hari" },
+  { id: "multi_female_cesnaoc_v3_uranus_bigtts", name: "Oca", desc: "Cewek muda, ringan & akrab" },
+  { id: "multi_female_cesnaft_v3_uranus_bigtts", name: "Nia", desc: "Cewek muda, lembut & santai" },
+  { id: "multi_female_emohindunlia_v3_uranus_bigtts", name: "Lia", desc: "Ekspresif & penuh rasa" },
+  { id: "multi_female_bv164_v3_uranus_bigtts", name: "Crew", desc: "Natural & hidup" },
+  { id: "multi_female_keziaoktaviana_v3_uranus_bigtts", name: "Kezia", desc: "Cewek Indonesia" },
+  { id: "multi_female_cesna_v3_uranus_bigtts", name: "Cesna", desc: "Hangat & ramah (lebih formal)" },
+];
+export const DEFAULT_CALL_VOICE = CALL_VOICES[0].id;
+export const CALL_VOICE_SAMPLE = "Hai, ini suaraku kalau lagi ngobrol sama kamu. Enak didengar nggak? Hehe, kalau cocok, pilih aku aja ya.";
+export function getCallVoice() {
+  const v = loadVoiceSettings().callVoice;
+  return CALL_VOICES.some((x) => x.id === v) ? v : DEFAULT_CALL_VOICE;
+}
+export const setCallVoice = (id) => saveVoiceSettings({ callVoice: id });
 
 /** Bacakan teks dengan suara perempuan. id = penanda pesan (untuk tombol play/stop). id "call" = mode telepon. */
 export async function speak(md, id = "x") {
@@ -318,7 +339,7 @@ export async function speak(md, id = "x") {
   const text = speakableText(md);
   if (!text) return;
   const call = id === "call";
-  const cfg = call ? { ...loadVoiceSettings(), engine: "ai", aiVoice: CALL_VOICE, rate: 1 } : loadVoiceSettings();
+  const cfg = call ? { ...loadVoiceSettings(), engine: "ai", aiVoice: getCallVoice(), rate: 1, style: "call" } : loadVoiceSettings();
   const lang = /\b(yang|dan|di|ini|itu|untuk|dengan|kamu|saya|tidak|bisa|aku|ada)\b/i.test(text) ? "id" : "en";
   const sid = session;
   currentId = id;
@@ -333,7 +354,7 @@ export async function speak(md, id = "x") {
           await speakAI(parts, sid, cfg);
         } catch (e) {
           if (!call || sid !== session || e.name === "AbortError") throw e;
-          await speakAI(parts, sid, cfg); // coba sekali lagi dengan suara Cesna yang sama sebelum pindah ke cadangan
+          await speakAI(parts, sid, cfg); // coba sekali lagi dengan suara telepon yang sama sebelum pindah ke cadangan
         }
         return;
       } catch (e) {

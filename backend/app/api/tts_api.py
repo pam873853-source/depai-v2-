@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from typing import Literal
 from collections import OrderedDict
 
 import httpx
@@ -31,7 +32,11 @@ SEED_VOICES = {
     "multi_female_cesna_v3_uranus_bigtts": "Cesna — hangat, lembut & ramah (disarankan)",
     "multi_female_vv_xi_v3_uranus_bigtts": "Vivi — suara khas asisten Dola/Doubao, muda & ceria",
     "multi_female_bv164_v3_uranus_bigtts": "Crew — natural & hidup",
-    "multi_female_bv161dialogue_v3_uranus_bigtts": "Sylvia — muda, santai seperti ngobrol",
+    "multi_female_bv161dialogue_v3_uranus_bigtts": "Sylvia — cewek muda, santai seperti ngobrol sehari-hari",
+    "multi_female_cesnaoc_v3_uranus_bigtts": "Oca — cewek muda Indonesia, ringan & akrab",
+    "multi_female_cesnaft_v3_uranus_bigtts": "Nia — cewek muda Indonesia, lembut & santai",
+    "multi_female_emohindunlia_v3_uranus_bigtts": "Lia — cewek Indonesia, ekspresif & penuh rasa",
+    "multi_female_csputrisyahfitri_v3_uranus_bigtts": "Putri — cewek Indonesia, ramah",
     "multi_female_f20_v3_uranus_bigtts": "Chloe — enerjik & ceria",
     "multi_female_phulia_v3_uranus_bigtts": "Phulia — riang & ekspresif",
     "multi_female_keziaoktaviana_v3_uranus_bigtts": "Kezia — suara cewek Indonesia",
@@ -43,6 +48,13 @@ SEED_INSTRUCTIONS = os.getenv("TTS_SEED_INSTRUCTIONS", (
     "Ngobrol santai seperti cewek muda yang ramah dan hangat sedang menelepon teman dekat. "
     "Suara lembut dan halus, intonasi mengalir natural naik-turun, kalimat disambung mulus tanpa jeda kaku, "
     "tersenyum dalam suara, tempo sedang dan santai, tidak datar, tidak kaku, dan tidak seperti membaca teks."))
+
+# Telepon: arahan singkat berbahasa Inggris (paling dipatuhi Seed-TTS 3.0) — gaya ngobrol cewek muda, bukan CS/pembaca.
+CALL_INSTRUCTIONS = os.getenv("TTS_CALL_INSTRUCTIONS", (
+    "Casual phone chat with a close friend. A young Indonesian woman in her early twenties talking naturally in "
+    "everyday spoken Indonesian: relaxed, warm, smiling, light and soft, flowing intonation with natural little pauses "
+    "and breaths. Sound spontaneous and genuinely engaged, never formal, never like a customer service agent, "
+    "an announcer, or someone reading a script."))
 
 # ---- Gemini TTS (cadangan & pilihan suara lama)
 GEMINI_VOICES = {
@@ -78,12 +90,14 @@ class TTSIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     voice: str | None = Field(default=None, max_length=80)
     speed: float | None = Field(default=None, ge=0.5, le=2.0)
+    style: Literal["chat", "call"] | None = None  # "call" = gaya ngobrol telepon
 
 
-def _attempts(voice: str, speed: float) -> list[dict]:
+def _attempts(voice: str, speed: float, style: str | None = None) -> list[dict]:
     """Urutan percobaan (model, suara, format). Seed dulu untuk suara Seed, Gemini dulu untuk suara Gemini."""
     seed = {"model": SEED_MODEL, "voice": voice if voice in SEED_VOICES else DEFAULT_VOICE if DEFAULT_VOICE in SEED_VOICES
-            else "multi_female_cesna_v3_uranus_bigtts", "response_format": "mp3", "instructions": SEED_INSTRUCTIONS}
+            else "multi_female_cesna_v3_uranus_bigtts", "response_format": "mp3",
+            "instructions": CALL_INSTRUCTIONS if style == "call" else SEED_INSTRUCTIONS}
     if abs(speed - 1.0) > 0.01:
         seed["speed"] = round(speed, 2)
     gem_voice = voice if voice in GEMINI_VOICES else GEMINI_FALLBACK_VOICE
@@ -104,7 +118,7 @@ async def speak(body: TTSIn, user=CurrentUser):
     voice = body.voice if body.voice in FEMALE_VOICES else DEFAULT_VOICE
     speed = float(body.speed or 1.0)
     text = " ".join(body.text.split())
-    key = hashlib.sha256(f"{voice}|{speed:.2f}|{text}".encode()).hexdigest()
+    key = hashlib.sha256(f"{voice}|{speed:.2f}|{body.style}|{text}".encode()).hexdigest()
     if key in _CACHE:
         _CACHE.move_to_end(key)
         data, mtype = _CACHE[key]
@@ -113,7 +127,7 @@ async def speak(body: TTSIn, user=CurrentUser):
     last: ProviderError | None = None
     async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=15)) as c:
         last_status = 0
-        for attempt in _attempts(voice, speed):
+        for attempt in _attempts(voice, speed, body.style):
             if attempt.pop("_retry", False) and last_status in (400, 404, 422):
                 continue  # model/suara memang tidak tersedia → tidak perlu diulang
             payload = {**attempt, "input": text}

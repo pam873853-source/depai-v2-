@@ -92,3 +92,20 @@ def test_tts_no_credit_stops(monkeypatch):
     with pytest.raises(Exception):
         asyncio.run(tts_api.speak(tts_api.TTSIn(text="tes"), user={"id": 1}))
     assert calls == [1]
+
+
+def test_tts_call_style_uses_casual_instructions(monkeypatch):
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, content=MP3, headers={"content-type": "audio/mpeg"})
+    _patch(monkeypatch, handler)
+    sylvia = "multi_female_bv161dialogue_v3_uranus_bigtts"
+    asyncio.run(tts_api.speak(tts_api.TTSIn(text="Hai", voice=sylvia, style="call"), user={"id": 1}))
+    assert seen[0]["voice"] == sylvia and seen[0]["instructions"] == tts_api.CALL_INSTRUCTIONS
+    assert "customer service" in tts_api.CALL_INSTRUCTIONS
+    asyncio.run(tts_api.speak(tts_api.TTSIn(text="Hai", voice=sylvia), user={"id": 1}))
+    assert len(seen) == 2 and seen[1]["instructions"] == tts_api.SEED_INSTRUCTIONS  # cache dipisah per gaya
+    for v in ("multi_female_cesnaoc_v3_uranus_bigtts", "multi_female_cesnaft_v3_uranus_bigtts", "multi_female_emohindunlia_v3_uranus_bigtts"):
+        assert v in tts_api.SEED_VOICES
