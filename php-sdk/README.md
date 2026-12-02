@@ -1,23 +1,155 @@
 # DEPAI PHP SDK
 
-Kode PHP khusus DEPAI. Satu file inti (`DepaiAI.php`) yang bisa memakai **API key AI dari mana saja** — ChatGPT, Claude, Gemini, DeepSeek, OpenRouter, Groq, Mistral, atau xAI (Grok). Jenis key terdeteksi otomatis, jadi cukup tempel key-nya.
+Kode PHP khusus DEPAI. Pakai **API key AI dari mana saja** — ChatGPT, Claude, Gemini, DeepSeek, OpenRouter, Groq, Mistral, atau xAI (Grok). Jenis key terdeteksi otomatis, jadi cukup tempel key-nya.
 
-- Tanpa Composer, tanpa library tambahan (cukup PHP 7.4+ dengan ekstensi `curl`).
-- Chat biasa, streaming (teks muncul bertahap), riwayat percakapan, dan **ingatan** (preferensi pengguna).
-- Siap pakai: halaman chat web (`index.php`), REST API (`api.php`), dan chat terminal (`cli.php`).
+Ada dua cara pakai:
+
+1. **`DepaiApi.php` (disarankan)** — memanggil server DEPAI di **`https://depai-v2.vercel.app/api/v1`**. Riwayat & ingatan disimpan di server DEPAI per session.
+2. **`DepaiAI.php`** — langsung ke provider AI dari server kamu sendiri (tanpa lewat DEPAI).
+
+Kebutuhan: PHP 7.4+ dengan ekstensi `curl`. Tanpa Composer.
+
+## DEPAI API — https://depai-v2.vercel.app/api/v1
+
+### Uji langsung dengan cURL
+
+```bash
+curl -X POST https://depai-v2.vercel.app/api/v1/chat \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: API_KEY_AI_KAMU" \
+  -d '{"message": "Halo DEPAI", "session": "user-123"}'
+```
+
+`X-API-Key` diisi API key AI milikmu (mis. `sk-ant-…` Claude, `sk-proj-…` ChatGPT, `AIza…` Gemini). Header `X-DEPAI-Key` dan `Authorization: Bearer …` juga diterima.
+
+Gaya panel (seperti API panel SMM) — satu URL, field `key` + `action`, form biasa:
+
+```bash
+curl -X POST https://depai-v2.vercel.app/api/v1 \
+  -d "key=API_KEY_AI_KAMU" -d "action=chat" -d "message=Halo DEPAI" -d "session=user-123"
+```
+
+Hasil:
+
+```json
+{
+  "ok": true,
+  "provider": "anthropic",
+  "provider_name": "Claude / Anthropic",
+  "model": "claude-haiku-4-5",
+  "session": "user-123",
+  "reply": "Halo! Ada yang bisa aku bantu?",
+  "usage": {"prompt_tokens": 52, "completion_tokens": 11, "total_tokens": 63},
+  "memory": [],
+  "time_ms": 820
+}
+```
+
+Contoh lain:
+
+```bash
+# info & daftar provider (tanpa key)
+curl https://depai-v2.vercel.app/api/v1
+curl https://depai-v2.vercel.app/api/v1/providers
+
+# cek key & daftar model
+curl -X POST https://depai-v2.vercel.app/api/v1/check  -H "X-API-Key: API_KEY_AI_KAMU"
+curl -X POST https://depai-v2.vercel.app/api/v1/models -H "X-API-Key: API_KEY_AI_KAMU"
+
+# pilih model / provider sendiri
+curl -X POST https://depai-v2.vercel.app/api/v1/chat -H "Content-Type: application/json" -H "X-API-Key: API_KEY_AI_KAMU" \
+  -d '{"message": "Buat puisi pendek", "model": "gpt-4o", "max_tokens": 300, "temperature": 0.9}'
+
+# streaming (Server-Sent Events)
+curl -N -X POST https://depai-v2.vercel.app/api/v1/chat -H "Content-Type: application/json" -H "X-API-Key: API_KEY_AI_KAMU" \
+  -d '{"message": "Ceritakan Bali", "stream": true}'
+
+# ingatan
+curl -X POST https://depai-v2.vercel.app/api/v1/remember -H "Content-Type: application/json" -H "X-API-Key: API_KEY_AI_KAMU" \
+  -d '{"session": "user-123", "memory": ["Nama pengguna Bos", "Suka jawaban singkat"]}'
+```
+
+### Daftar action / endpoint
+
+| Action (`POST /api/v1`) | REST | Field | Fungsi |
+|---|---|---|---|
+| `info` | `GET /api/v1` | – | Info API |
+| `providers` | `GET /api/v1/providers` | – | Provider & model default |
+| `detect` | `POST /api/v1/detect` | key | Deteksi jenis key |
+| `check` | `POST /api/v1/check` | key | Uji key ke provider |
+| `models` | `POST /api/v1/models` | key | Daftar model milik key |
+| `chat` | `POST /api/v1/chat` | key, message / messages, session, provider, model, system, temperature, max_tokens, stream, memory[] | Chat |
+| `memory` | `POST /api/v1/memory` | key, session | Lihat ingatan |
+| `remember` | `POST /api/v1/remember` | key, session, memory[] / text | Simpan ingatan |
+| `forget` | `POST /api/v1/forget` | key, session, text | Hapus ingatan berisi kata kunci |
+| `memory_clear` | `POST /api/v1/memory_clear` | key, session | Hapus semua ingatan |
+| `history` | `POST /api/v1/history` | key, session | Lihat riwayat |
+| `reset` | `POST /api/v1/reset` | key, session | Percakapan baru (ingatan tetap) |
+
+Di chat, pesan `ingat …` dan `lupakan …` langsung mengubah ingatan tanpa memakai token.
+
+### Kode error
+
+| `error.code` | HTTP | Arti |
+|---|---|---|
+| `missing_key` | 401 | API key tidak dikirim |
+| `invalid_key` | 401 | Key salah / tidak aktif (ditolak provider) |
+| `insufficient_credit` | 402 | Saldo provider habis |
+| `model_not_found` | 404 | Nama model salah |
+| `rate_limited` | 429 | Terlalu banyak permintaan / kuota provider habis |
+| `unknown_provider` | 400 | Jenis key tidak dikenali — kirim `provider` |
+| `validation_error` | 422 | Input tidak valid |
+| `provider_error` | 502 | Provider AI sedang bermasalah |
+
+### Class PHP (`DepaiApi.php`)
+
+```php
+<?php
+require 'DepaiApi.php';
+
+$api = new DepaiApi('API_KEY_AI_KAMU');      // key dari provider mana pun
+$api->session = 'user-123';                   // riwayat & ingatan per pengguna
+// $api->model = 'gpt-4o';  $api->provider = 'openai';  $api->system = 'Kamu CS toko kopi.';
+
+try {
+    $api->remember('Nama pengguna Bos');
+    $res = $api->chat('Halo, siapa namaku?');
+    echo $res->reply;                          // jawaban
+    echo $res->usage->total_tokens;            // token terpakai
+
+    echo $api->ask('Kasih 3 ide nama toko kopi');   // langsung teks
+
+    $api->stream('Ceritakan Bali', function ($potongan) { echo $potongan; flush(); });
+
+    print_r($api->providers());  print_r($api->check());  print_r($api->models());
+    print_r($api->memory());     $api->forget('Bos');     $api->reset();
+} catch (DepaiApiException $e) {
+    echo "Error {$e->errorCode}: {$e->getMessage()}";
+}
+```
+
+Contoh lengkap ada di `contoh-api.php`. Uji coba otomatis:
+
+```bash
+php tes-api.php                    # uji server DEPAI (info, provider, deteksi key, penolakan key palsu)
+php tes-api.php API_KEY_AI_KAMU    # + uji chat, streaming, ingatan dengan key-mu
+```
 
 ## Isi folder
 
 | File | Fungsi |
 |---|---|
-| `DepaiAI.php` | Library inti (class `DepaiAI`) |
+| `DepaiApi.php` | Class untuk DEPAI API (`https://depai-v2.vercel.app/api/v1`) |
+| `contoh-api.php` | Contoh lengkap semua fitur DepaiApi |
+| `tes-api.php` | Uji coba otomatis |
+| `DepaiAI.php` | Library langsung ke provider (class `DepaiAI`) |
 | `config.example.php` | Contoh konfigurasi — salin jadi `config.php` |
 | `index.php` | Halaman chat web (bisa tempel API key langsung di halaman) |
 | `api.php` | REST API JSON untuk aplikasi/website kamu |
 | `cli.php` | Chat dari terminal dengan streaming |
 | `bootstrap.php` | Helper bersama (config + perintah ingatan) |
 
-## Cara pakai cepat
+## Cara pakai DepaiAI.php (langsung ke provider)
 
 ```bash
 cp config.example.php config.php      # lalu isi api_key, atau:
@@ -79,10 +211,12 @@ echo json_encode($ai->usage());              // {"prompt_tokens":..,"completion_
 
 Opsi konstruktor: `provider`, `model`, `system`, `temperature`, `max_tokens`, `base_url`, `timeout`, `history_chars`. Riwayat dipangkas otomatis (`history_chars`, default 6000 karakter) supaya pemakaian token tetap hemat.
 
-## REST API (`api.php`)
+## REST API sendiri (`api.php`, opsional)
+
+Kalau ingin API di hosting sendiri (bukan domain DEPAI), upload folder ini lalu panggil `api.php`:
 
 ```bash
-curl -X POST https://domainkamu.com/depai/api.php \
+curl -X POST https://hosting-kamu.com/php-sdk/api.php \
   -H "Content-Type: application/json" \
   -H "X-DEPAI-Key: kunci-akses-kamu" \
   -d '{"message": "Halo DEPAI", "session": "user-123"}'

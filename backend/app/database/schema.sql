@@ -496,4 +496,19 @@ INSERT INTO schema_migrations (version, description)
 VALUES ('2026.12.006', 'DEPAI Memory: user_memories + user_settings.memory_enabled')
 ON CONFLICT (version) DO NOTHING;
 
+
+-- 2026.12.007 — DEPAI Public API v1: sesi & ingatan per (hash API key + session)
+CREATE TABLE IF NOT EXISTS api_sessions (
+    id          CHAR(64)     PRIMARY KEY,
+    history     JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    memory      JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_api_sessions_updated ON api_sessions(updated_at);
+
+INSERT INTO schema_migrations (version, description)
+VALUES ('2026.12.007', 'Public API v1: api_sessions')
+ON CONFLICT (version) DO NOTHING;
+
 COMMIT;

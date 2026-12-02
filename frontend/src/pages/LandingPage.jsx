@@ -28,20 +28,23 @@ const STEPS = [
 const PROVIDERS = ["ChatGPT", "Claude", "Gemini", "DeepSeek", "OpenRouter", "Groq", "Mistral", "Grok"];
 
 const PHP_SAMPLE = `<?php
-require 'DepaiAI.php';
+require 'DepaiApi.php';
 
-// Tempel API key dari mana saja — jenisnya terdeteksi otomatis
-$ai = new DepaiAI('sk-ant-xxxx');      // Claude
-// $ai = new DepaiAI('sk-proj-xxxx');  // ChatGPT
-// $ai = new DepaiAI('AIza-xxxx');     // Gemini
+// API key dari AI mana saja — ChatGPT, Claude, Gemini, DeepSeek...
+$api = new DepaiApi('API_KEY_AI_KAMU');
+$api->session = 'user-123';
 
-$ai->remember('Nama pengguna Bos');
-echo $ai->chat('Halo, siapa namaku?');`;
+$api->remember('Nama pengguna Bos');
+$res = $api->chat('Halo, siapa namaku?');
+echo $res->reply;
+
+// cURL: POST https://depai-v2.vercel.app/api/v1/chat`;
 
 const FAQ = [
   { q: "Apakah DEPAI gratis?", a: "Akun DEPAI gratis. Biaya AI mengikuti API key OpenRouter milikmu, dan mode hemat kredit memprioritaskan model gratis." },
   { q: "API key saya aman?", a: "API key disimpan terenkripsi di server dan tidak pernah dikirim ke browser setelah disimpan." },
   { q: "Apa itu DEPAI PHP SDK?", a: "Kode PHP khusus DEPAI untuk dipasang di website/hosting kamu sendiri. Bisa memakai API key ChatGPT, Claude, Gemini, DeepSeek, OpenRouter, Groq, Mistral, atau xAI." },
+  { q: "Bagaimana memakai DEPAI API?", a: "Kirim POST ke https://depai-v2.vercel.app/api/v1/chat dengan header X-API-Key berisi API key AI milikmu dan body {\"message\": \"Halo\"}. Contoh cURL dan PHP lengkap ada di dokumentasi." },
   { q: "Butuh Composer untuk PHP SDK?", a: "Tidak. Cukup PHP 7.4+ dengan ekstensi curl. Sudah termasuk halaman chat, REST API, dan chat terminal." },
 ];
 
@@ -171,7 +174,7 @@ export default function LandingPage() {
           <motion.div {...fade}>
             <span className="chip"><FolderGit2 size={13} className="text-accent" /> DEPAI PHP SDK</span>
             <h2 className="mt-4 text-3xl sm:text-4xl font-semibold tracking-tight">Pasang DEPAI di website PHP kamu</h2>
-            <p className="mt-3 text-mute">Satu file PHP, tanpa Composer. Pakai API key AI mana pun yang kamu punya — jenis key terdeteksi otomatis. Sudah termasuk halaman chat, REST API, ingatan, dan streaming.</p>
+            <p className="mt-3 text-mute">Panggil DEPAI API di depai-v2.vercel.app/api/v1 dari PHP atau cURL. Pakai API key AI mana pun yang kamu punya — jenis key terdeteksi otomatis. Sudah termasuk ingatan, riwayat, dan streaming.</p>
             <div className="mt-5 flex flex-wrap gap-2">
               {PROVIDERS.map((p) => <span key={p} className="chip text-ink">{p}</span>)}
             </div>
@@ -183,7 +186,7 @@ export default function LandingPage() {
           <motion.div {...fade} className="rounded-xl border border-line bg-[#0f1211] text-[#e6ebe8] overflow-hidden shadow-composer min-w-0">
             <div className="flex items-center gap-2 px-4 h-10 border-b border-white/10 text-xs text-white/60">
               <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" /><span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" /><span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
-              <span className="ml-2 font-mono">contoh.php</span>
+              <span className="ml-2 font-mono">contoh-api.php</span>
               <button onClick={copy} className="ml-auto inline-flex items-center gap-1 hover:text-white">{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? "Tersalin" : "Salin"}</button>
             </div>
             <pre className="p-4 text-[12.5px] leading-relaxed font-mono overflow-x-auto"><code>{PHP_SAMPLE}</code></pre>

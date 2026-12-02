@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from app import agent as agent_mod
 
 from app.api.deps import CurrentUser
-from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api, studio_api, memory_api, terminal_api
+from app.api import auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api, studio_api, memory_api, terminal_api, public_api
 from app.core.config import settings
 from app.core.errors import DepaiError
 from app.core.logging import log, setup_logging
@@ -46,12 +46,14 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_cr
                    allow_methods=["*"], allow_headers=["*"])
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+# Public API v1 tidak memakai cookie sesi (auth = API key AI di header/body) → bebas CSRF
+PUBLIC_API_PREFIX = "/api/v1"
 
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     # CSRF: request yang mengubah data wajib membawa header custom (tidak bisa dikirim form lintas situs)
-    if request.url.path.startswith("/api/") and request.method not in SAFE_METHODS and request.headers.get("x-depai-client") != "web":
+    if request.url.path.startswith("/api/") and not request.url.path.startswith(PUBLIC_API_PREFIX) and request.method not in SAFE_METHODS and request.headers.get("x-depai-client") != "web":
         return JSONResponse({"error": {"code": "csrf", "message": "Header X-DEPAI-Client wajib ada"}}, status_code=403)
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -111,7 +113,7 @@ async def unhandled(_: Request, exc: Exception):
     return JSONResponse({"error": {"code": "internal_error", "message": "Terjadi kesalahan internal. Detail tercatat di log server.", "retryable": True}}, status_code=500)
 
 
-for r in (auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api, studio_api, memory_api, terminal_api):
+for r in (auth, chat, conversations, files_api, models_api, projects_api, settings_api, tools_api, admin_api, github_api, images_api, tts_api, studio_api, memory_api, terminal_api, public_api):
     app.include_router(r.router)
 
 

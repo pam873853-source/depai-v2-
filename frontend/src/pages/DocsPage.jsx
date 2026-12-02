@@ -105,10 +105,76 @@ Shell **sungguhan** di sandbox server (bukan simulasi). Buka dari sidebar → [T
 - Sesi tetap hidup selama tab terbuka; folder kerja tersimpan per akun.`,
   },
   {
-    id: "php", title: "PHP SDK", body: `
-**DEPAI PHP SDK** adalah kode PHP khusus DEPAI untuk dipasang di website atau hosting kamu sendiri. Bisa memakai **API key AI dari mana saja** — jenis key terdeteksi otomatis.
+    id: "php", title: "PHP SDK & API", body: `
+**DEPAI API** bisa dipanggil dari PHP, cURL, atau aplikasi apa pun lewat domain DEPAI: **\`https://depai-v2.vercel.app/api/v1\`**. API key-nya **bebas dari provider AI mana pun** — jenisnya terdeteksi otomatis.
 
-[Download depai-php-sdk.zip](/downloads/depai-php-sdk.zip) · butuh PHP 7.4+ dengan ekstensi \`curl\`, tanpa Composer.
+[Download depai-php-sdk.zip](/downloads/depai-php-sdk.zip) · PHP 7.4+ dengan ekstensi \`curl\`, tanpa Composer.
+
+### Uji dengan cURL
+
+\`\`\`bash
+curl -X POST https://depai-v2.vercel.app/api/v1/chat \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: API_KEY_AI_KAMU" \\
+  -d '{"message": "Halo DEPAI", "session": "user-123"}'
+\`\`\`
+
+\`X-API-Key\` diisi API key AI milikmu. Header \`X-DEPAI-Key\` atau \`Authorization: Bearer …\` juga diterima. Gaya panel (seperti API SMM) juga bisa:
+
+\`\`\`bash
+curl -X POST https://depai-v2.vercel.app/api/v1 \\
+  -d "key=API_KEY_AI_KAMU" -d "action=chat" -d "message=Halo DEPAI" -d "session=user-123"
+\`\`\`
+
+Hasil:
+
+\`\`\`json
+{"ok": true, "provider": "anthropic", "provider_name": "Claude / Anthropic", "model": "claude-haiku-4-5",
+ "session": "user-123", "reply": "Halo! Ada yang bisa aku bantu?",
+ "usage": {"prompt_tokens": 52, "completion_tokens": 11, "total_tokens": 63}, "memory": [], "time_ms": 820}
+\`\`\`
+
+### Kode PHP (DepaiApi.php)
+
+\`\`\`php
+<?php
+require 'DepaiApi.php';
+
+$api = new DepaiApi('API_KEY_AI_KAMU');   // ChatGPT / Claude / Gemini / DeepSeek / OpenRouter / Groq / Mistral / xAI
+$api->session = 'user-123';                // riwayat & ingatan per pengguna
+// $api->model = 'gpt-4o';   $api->system = 'Kamu CS toko kopi yang ramah.';
+
+try {
+    $api->remember('Nama pengguna Bos');
+    $res = $api->chat('Halo, siapa namaku?');
+    echo $res->reply;                       // jawaban
+    echo $res->usage->total_tokens;         // token terpakai
+
+    echo $api->ask('Kasih 3 ide nama toko kopi');
+    $api->stream('Ceritakan Bali', function ($t) { echo $t; flush(); });
+
+    print_r($api->check());     // uji key ke provider
+    print_r($api->models());    // daftar model milik key
+    $api->reset();              // percakapan baru (ingatan tetap)
+} catch (DepaiApiException $e) {
+    echo "Error {$e->errorCode}: {$e->getMessage()}";
+}
+\`\`\`
+
+Uji coba otomatis: \`php tes-api.php\` (cek server) atau \`php tes-api.php API_KEY_AI_KAMU\` (cek chat, streaming, ingatan). Contoh lengkap semua fitur ada di \`contoh-api.php\`.
+
+### Endpoint
+
+| Action (\`POST /api/v1\`) | REST | Fungsi |
+|---|---|---|
+| info | \`GET /api/v1\` | Info API |
+| providers | \`GET /api/v1/providers\` | Provider & model default |
+| detect / check / models | \`POST /api/v1/detect\` dll. | Deteksi key, uji key, daftar model |
+| chat | \`POST /api/v1/chat\` | message / messages, session, provider, model, system, temperature, max_tokens, stream, memory[] |
+| memory / remember / forget / memory_clear | \`POST /api/v1/memory\` dll. | Kelola ingatan per session |
+| history / reset | \`POST /api/v1/reset\` dll. | Riwayat percakapan |
+
+### Provider
 
 | Provider | Awalan key | Model default |
 |---|---|---|
@@ -121,52 +187,11 @@ Shell **sungguhan** di sandbox server (bukan simulasi). Buka dari sidebar → [T
 | xAI (Grok) | \`xai-…\` | grok-3-mini |
 | Mistral | 32 karakter | mistral-small-latest |
 
-### Pasang
+Kode error: \`missing_key\`, \`invalid_key\` (401), \`insufficient_credit\` (402), \`model_not_found\` (404), \`rate_limited\` (429), \`unknown_provider\`, \`provider_error\` (502).
 
-\`\`\`bash
-unzip depai-php-sdk.zip && cd php-sdk
-cp config.example.php config.php   # isi api_key, atau:
-export DEPAI_API_KEY="sk-ant-xxxx"
-php -S localhost:8080               # buka http://localhost:8080
-\`\`\`
+API key tidak disimpan server DEPAI; hanya hash-nya untuk memisahkan session. Jangan menaruh API key di JavaScript/frontend — panggil dari server PHP.
 
-Di cPanel/Apache cukup upload folder \`php-sdk\`. File \`.htaccess\` sudah melindungi \`config.php\` dan folder \`data/\`.
-
-### Contoh kode
-
-\`\`\`php
-<?php
-require 'DepaiAI.php';
-
-$ai = new DepaiAI('sk-ant-xxxx');                  // Claude (otomatis)
-$ai = new DepaiAI('AIza-xxxx', ['model' => 'gemini-2.5-pro']);
-$ai = new DepaiAI($key, ['provider' => 'deepseek']); // paksa provider
-
-$ai->remember('Nama pengguna Bos, suka jawaban singkat');
-echo $ai->chat('Halo, siapa namaku?');       // percakapan + ingatan
-echo $ai->ask('Apa itu REST API?');          // sekali tanya
-
-$ai->stream('Ceritakan sejarah Bali', function ($t) { echo $t; flush(); });
-
-try { $ai->chat('Halo'); }
-catch (DepaiAIException $e) { echo $e->getMessage(); }  // pesan bahasa Indonesia
-\`\`\`
-
-### REST API (api.php)
-
-\`\`\`bash
-curl -X POST https://domainkamu.com/php-sdk/api.php \\
-  -H "Content-Type: application/json" \\
-  -H "X-DEPAI-Key: kunci-akses-kamu" \\
-  -d '{"message": "Halo DEPAI", "session": "user-123"}'
-\`\`\`
-
-Hasil: \`{"ok": true, "reply": "...", "provider": "anthropic", "model": "...", "usage": {...}}\`. Field \`session\` menyimpan riwayat dan ingatan per pengguna. Isi \`access_key\` di config supaya API-mu tidak dipakai orang lain.
-
-### Isi paket
-
-- \`DepaiAI.php\` — library inti · \`index.php\` — halaman chat web (bisa tempel key langsung) · \`api.php\` — REST API · \`cli.php\` — chat di terminal (\`php cli.php\`).
-- Jangan taruh API key di JavaScript/frontend; simpan di \`config.php\` atau environment variable.`,
+Paket juga berisi \`DepaiAI.php\` (langsung ke provider tanpa lewat DEPAI), \`index.php\` (halaman chat web), dan \`api.php\` (API di hosting sendiri).`,
   },
   {
     id: "hemat", title: "Tips hemat kredit", body: `
