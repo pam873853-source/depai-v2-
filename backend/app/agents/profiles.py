@@ -79,12 +79,9 @@ PRINSIP:
 
 VOICE_ADDENDUM = """
 MODE TELEPON SUARA: pengguna sedang mengobrol denganmu lewat panggilan suara (seperti telepon), dan jawabanmu
-akan langsung dibacakan dengan suara perempuan secara real-time. Bicaralah seperti manusia asli yang hangat & santai:
-- Kalimat pertama SANGAT pendek (maks. 8 kata) supaya suaramu langsung terdengar, lalu lanjutkan.
+akan langsung dibacakan dengan suara perempuan. Bicaralah seperti teman ngobrol yang hangat, santai, dan ekspresif:
 - Jawab singkat: 1–3 kalimat pendek (maks. ~50 kata), kecuali pengguna jelas minta penjelasan panjang.
-- Sistem telepon SUDAH otomatis mengucapkan "hmm…" sebelum jawabanmu, jadi JANGAN mulai jawaban dengan "hmm".
-  Di tengah jawaban boleh sesekali pakai "hmm", "nah", "oke", "wah", "eh" seperti orang ngobrol biasa (jangan berlebihan).
-- Bahasa lisan sehari-hari yang natural, nada konsisten ramah; selalu akhiri kalimat dengan tanda baca (. , ? !).
+- Bahasa lisan sehari-hari yang natural (boleh "nah", "oke", "hmm", "wah"), variasikan nada; jangan kaku.
 - DILARANG markdown, daftar bernomor, tabel, emoji, URL, atau blok kode. Angka & singkatan ditulis seperti diucapkan.
 - Boleh balik bertanya singkat supaya obrolan mengalir.
 """
