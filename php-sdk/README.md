@@ -36,7 +36,7 @@ Hasil:
   "ok": true,
   "provider": "anthropic",
   "provider_name": "Claude / Anthropic",
-  "model": "claude-haiku-4-5",
+  "model": "claude-haiku-5-5",
   "session": "user-123",
   "reply": "Halo! Ada yang bisa aku bantu?",
   "usage": {"prompt_tokens": 52, "completion_tokens": 11, "total_tokens": 63},
@@ -58,7 +58,7 @@ curl -X POST https://depai-v2.vercel.app/api/v1/models -H "X-API-Key: API_KEY_AI
 
 # pilih model / provider sendiri
 curl -X POST https://depai-v2.vercel.app/api/v1/chat -H "Content-Type: application/json" -H "X-API-Key: API_KEY_AI_KAMU" \
-  -d '{"message": "Buat puisi pendek", "model": "gpt-4o", "max_tokens": 300, "temperature": 0.9}'
+  -d '{"message": "Buat puisi pendek", "model": "gpt-6.1-terra", "max_tokens": 300, "temperature": 0.9}'
 
 # streaming (Server-Sent Events)
 curl -N -X POST https://depai-v2.vercel.app/api/v1/chat -H "Content-Type: application/json" -H "X-API-Key: API_KEY_AI_KAMU" \
@@ -109,7 +109,7 @@ require 'DepaiApi.php';
 
 $api = new DepaiApi('API_KEY_AI_KAMU');      // key dari provider mana pun
 $api->session = 'user-123';                   // riwayat & ingatan per pengguna
-// $api->model = 'gpt-4o';  $api->provider = 'openai';  $api->system = 'Kamu CS toko kopi.';
+// $api->model = 'gpt-6.1-terra';  $api->provider = 'openai';  $api->system = 'Kamu CS toko kopi.';
 
 try {
     $api->remember('Nama pengguna Bos');
@@ -164,11 +164,11 @@ Di hosting biasa (cPanel/Apache), cukup upload folder ini. File `.htaccess` suda
 
 | Provider | Contoh awalan key | Model default |
 |---|---|---|
-| ChatGPT / OpenAI | `sk-proj-…`, `sk-…` | `gpt-4o-mini` |
-| Claude / Anthropic | `sk-ant-…` | `claude-haiku-4-5` |
-| Gemini / Google | `AIza…` | `gemini-2.5-flash` |
+| ChatGPT / OpenAI | `sk-proj-…`, `sk-…` | `gpt-6-luna` |
+| Claude / Anthropic | `sk-ant-…` | `claude-haiku-5-5` |
+| Gemini / Google | `AIza…` | `gemini-3.8-flash` |
 | DeepSeek | `sk-` + 32 karakter hex | `deepseek-chat` |
-| OpenRouter | `sk-or-…` | `openai/gpt-4o-mini` |
+| OpenRouter | `sk-or-…` | `openrouter/auto` |
 | Groq | `gsk_…` | `llama-3.3-70b-versatile` |
 | xAI (Grok) | `xai-…` | `grok-3-mini` |
 | Mistral | 32 karakter | `mistral-small-latest` |
@@ -186,7 +186,7 @@ $ai = new DepaiAI('sk-ant-xxxx');            // Claude, terdeteksi otomatis
 echo $ai->ask('Jelaskan REST API dalam 2 kalimat');
 
 // 2. Percakapan dengan ingatan
-$ai = new DepaiAI(getenv('DEPAI_API_KEY'), ['model' => 'gpt-4o']);
+$ai = new DepaiAI(getenv('DEPAI_API_KEY'), ['model' => 'gpt-6.1-terra']);
 $ai->remember('Nama pengguna Bos, suka jawaban singkat');
 echo $ai->chat('Halo, siapa namaku?');
 echo $ai->chat('Buatkan fungsi PHP untuk cek email valid');
@@ -225,7 +225,7 @@ curl -X POST https://hosting-kamu.com/php-sdk/api.php \
 Hasil:
 
 ```json
-{"ok": true, "reply": "Halo! Ada yang bisa aku bantu?", "provider": "anthropic", "model": "claude-haiku-4-5", "usage": {"prompt_tokens": 52, "completion_tokens": 11}}
+{"ok": true, "reply": "Halo! Ada yang bisa aku bantu?", "provider": "anthropic", "model": "claude-haiku-5-5", "usage": {"prompt_tokens": 52, "completion_tokens": 11}}
 ```
 
 - `session` (opsional): id bebas. Riwayat dan ingatan disimpan per sesi di folder `data/`.

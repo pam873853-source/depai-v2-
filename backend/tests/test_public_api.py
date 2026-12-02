@@ -38,8 +38,10 @@ async def oa(req: Request):
     SEEN.append({"fmt": "openai", "body": body, "key": _key(req)})
     if _key(req) not in GOOD:
         return _deny()
-    if body["model"] == "nope":
-        return JSONResponse({"error": {"message": "model not found"}}, status_code=404)
+    if body["model"] in ("nope", "gpt-6-luna"):
+        return JSONResponse({"error": {"message": f"The model `{body['model']}` does not exist"}}, status_code=404)
+    if body["model"] == "notemp" and "temperature" in body:
+        return JSONResponse({"error": {"message": "Unsupported value: 'temperature' does not support 0.2"}}, status_code=400)
     last = body["messages"][-1]["content"]
     if body.get("stream"):
         return _sse([{"choices": [{"delta": {"content": "Ha"}}]}, {"choices": [{"delta": {"content": "lo"}}]},
@@ -72,7 +74,7 @@ async def an(req: Request):
 async def an_models(req: Request):
     if _key(req) not in GOOD:
         return _deny()
-    return {"data": [{"id": "claude-haiku-4-5"}, {"id": "claude-sonnet-4-5"}]}
+    return {"data": [{"id": "claude-haiku-5-5"}, {"id": "claude-sonnet-5-5"}]}
 
 
 @up.post("/ge/models/{rest:path}")
@@ -80,7 +82,7 @@ async def ge(rest: str, req: Request):
     body = await req.json()
     SEEN.append({"fmt": "gemini", "body": body, "key": _key(req), "path": rest})
     if _key(req) not in GOOD:
-        return JSONResponse({"error": {"code": 400, "message": "API key not valid", "status": "INVALID_ARGUMENT"}}, status_code=403)
+        return JSONResponse({"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}, status_code=400)
     if "stream" in rest:
         return _sse([{"candidates": [{"content": {"parts": [{"text": "Sa"}]}}]},
                      {"candidates": [{"content": {"parts": [{"text": "lam"}]}}], "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2}}])
@@ -90,7 +92,7 @@ async def ge(rest: str, req: Request):
 
 @up.get("/ge/models")
 async def ge_models(req: Request):
-    return {"models": [{"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+    return {"models": [{"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
                        {"name": "models/embedding-001", "supportedGenerationMethods": ["embedContent"]}]}
 
 
@@ -145,9 +147,17 @@ def test_panel_form_chat_openai(api):
     r = nocsrf(api, "/api/v1", data={"key": "sk-proj-good", "action": "chat", "message": "halo"})
     j = r.json()
     assert r.status_code == 200, j
-    assert j["ok"] and j["provider"] == "openai" and j["reply"] == "OA:gpt-4o-mini:halo"
+    # model default (gpt-6-luna) "tidak ada" di provider tiruan → otomatis pindah ke model terbaru yang tersedia
+    assert j["ok"] and j["provider"] == "openai" and j["reply"] == "OA:gpt-4o:halo" and j["model"] == "gpt-4o"
     assert j["usage"] == {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14}
     assert SEEN[-1]["body"]["messages"][0]["role"] == "system"
+    assert "max_completion_tokens" in SEEN[-1]["body"] and "temperature" not in SEEN[-1]["body"]
+
+
+def test_temperature_retry(api):
+    r = nocsrf(api, "/api/v1/chat", json={"key": "sk-proj-good", "model": "notemp", "message": "x", "temperature": 0.2})
+    assert r.status_code == 200 and r.json()["reply"] == "OA:notemp:x"
+    assert "temperature" not in SEEN[-1]["body"]
 
 
 def test_rest_json_claude_session_memory(api):
@@ -179,10 +189,17 @@ def test_x_depai_key_header(api):
 def test_gemini_skips_thought_and_models(api):
     r = nocsrf(api, "/api/v1/chat", json={"key": "AIzaGood", "message": "hai", "memory": ["nama Bos"]})
     j = r.json()
-    assert j["reply"] == "GE:hai" and j["model"] == "gemini-2.5-flash"
+    assert j["reply"] == "GE:hai" and j["model"] == "gemini-3.8-flash"
     assert SEEN[-1]["key"] == "AIzaGood" and "nama Bos" in SEEN[-1]["body"]["systemInstruction"]["parts"][0]["text"]
     r = nocsrf(api, "/api/v1/models", json={"key": "AIzaGood"})
-    assert r.json()["models"] == ["gemini-2.5-flash"]
+    assert r.json()["models"] == ["gemini-3.8-flash"]
+
+
+def test_pick_model():
+    from app.api.public_api import pick_model
+    assert pick_model("openai", ["gpt-4o-mini", "gpt-6-luna", "gpt-realtime-2.1", "text-embedding-3"]) == "gpt-6-luna"
+    assert pick_model("anthropic", ["claude-haiku-4-5-20251001", "claude-haiku-5-5", "claude-opus-5-5"]) == "claude-haiku-5-5"
+    assert pick_model("gemini", ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.8-flash-tts", "gemini-embedding-001"]) == "gemini-3.8-flash"
 
 
 @pytest.mark.parametrize("key,text", [("sk-proj-good", "Halo"), ("sk-ant-good", "Hai Bos"), ("AIzaGood", "Salam")])

@@ -35,11 +35,11 @@ PUBLIC_BASE = os.getenv("PUBLIC_API_BASE_URL", "https://depai-v2.vercel.app/api/
 
 # provider: (format, base url, model default, label, contoh awalan key)
 PROVIDERS: dict[str, tuple[str, str, str, str, str]] = {
-    "openai": ("openai", "https://api.openai.com/v1", "gpt-4o-mini", "ChatGPT / OpenAI", "sk-proj-… / sk-…"),
-    "anthropic": ("anthropic", "https://api.anthropic.com/v1", "claude-haiku-4-5", "Claude / Anthropic", "sk-ant-…"),
-    "gemini": ("gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", "Google Gemini", "AIza…"),
+    "openai": ("openai", "https://api.openai.com/v1", "gpt-6-luna", "ChatGPT / OpenAI", "sk-proj-… / sk-…"),
+    "anthropic": ("anthropic", "https://api.anthropic.com/v1", "claude-haiku-5-5", "Claude / Anthropic", "sk-ant-…"),
+    "gemini": ("gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.8-flash", "Google Gemini", "AIza…"),
     "deepseek": ("openai", "https://api.deepseek.com/v1", "deepseek-chat", "DeepSeek", "sk- + 32 karakter hex"),
-    "openrouter": ("openai", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", "OpenRouter", "sk-or-…"),
+    "openrouter": ("openai", "https://openrouter.ai/api/v1", "openrouter/auto", "OpenRouter", "sk-or-…"),
     "groq": ("openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "Groq", "gsk_…"),
     "mistral": ("openai", "https://api.mistral.ai/v1", "mistral-small-latest", "Mistral", "32 karakter"),
     "xai": ("openai", "https://api.x.ai/v1", "grok-3-mini", "xAI / Grok", "xai-…"),
@@ -240,7 +240,8 @@ def _memory_command(msg: str, memory: list) -> str | None:
 def _friendly(status: int, provider: str, detail: str) -> ApiError:
     label = PROVIDERS[provider][3]
     d = f" ({detail[:200]})" if detail else ""
-    if status in (401, 403):
+    low = detail.lower()
+    if status in (401, 403) or "api key not valid" in low or "api_key_invalid" in low or "invalid api key" in low:
         return ApiError(f"API key {label} salah, tidak aktif, atau tidak punya akses.{d}", "invalid_key", 401)
     if status == 402:
         return ApiError(f"Saldo/kredit {label} habis. Isi saldo atau pakai key lain.{d}", "insufficient_credit", 402)
@@ -266,7 +267,7 @@ def _err_detail(body: bytes) -> str:
     return str(e)
 
 
-def _build(provider: str, key: str, model: str, system: str, messages: list, temperature: float, max_tokens: int, stream: bool):
+def _build(provider: str, key: str, model: str, system: str, messages: list, temperature: float | None, max_tokens: int, stream: bool):
     fmt = PROVIDERS[provider][0]
     base = _upstream(provider).rstrip("/")
     if fmt == "anthropic":
@@ -277,18 +278,29 @@ def _build(provider: str, key: str, model: str, system: str, messages: list, tem
                 merged[-1]["content"] += "\n\n" + m["content"]
             else:
                 merged.append({"role": role, "content": m["content"]})
-        body = {"model": model, "system": system, "messages": merged, "max_tokens": max_tokens, "temperature": min(temperature, 1.0)}
+        body = {"model": model, "system": system, "messages": merged, "max_tokens": max_tokens}
+        if temperature is not None:
+            body["temperature"] = min(temperature, 1.0)
         if stream:
             body["stream"] = True
         return f"{base}/messages", {"x-api-key": key, "anthropic-version": "2023-06-01"}, body
     if fmt == "gemini":
         contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in messages]
-        body = {"contents": contents, "systemInstruction": {"parts": [{"text": system}]},
-                "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}}
+        gen = {"maxOutputTokens": max_tokens}
+        if temperature is not None:
+            gen["temperature"] = temperature
+        body = {"contents": contents, "systemInstruction": {"parts": [{"text": system}]}, "generationConfig": gen}
         url = f"{base}/models/{model}:" + ("streamGenerateContent?alt=sse" if stream else "generateContent")
         return url, {"x-goog-api-key": key}, body
-    body = {"model": model, "messages": [{"role": "system", "content": system}] + messages,
-            "temperature": temperature, "max_tokens": max_tokens}
+    body = {"model": model, "messages": [{"role": "system", "content": system}] + messages}
+    # OpenAI model baru (GPT-5/6) memakai max_completion_tokens & hanya temperature default
+    # (model reasoning memakai sebagian budget untuk berpikir → beri ruang agar jawaban tidak kosong)
+    if provider == "openai":
+        body["max_completion_tokens"] = max(max_tokens, 4096)
+    else:
+        body["max_tokens"] = max_tokens
+    if temperature is not None:
+        body["temperature"] = temperature
     if stream:
         body["stream"] = True
         body["stream_options"] = {"include_usage": True}
@@ -315,17 +327,81 @@ def _parse(provider: str, j: dict) -> tuple[str, dict]:
     return (ch.get("message") or {}).get("content") or "", {"prompt_tokens": u.get("prompt_tokens", 0), "completion_tokens": u.get("completion_tokens", 0)}
 
 
+# Pola pemilihan model otomatis bila model default sudah tidak tersedia (deprecated/retired)
+MODEL_PREFS: dict[str, list[str]] = {
+    "openai": [r"^gpt-\d+(\.\d+)?-luna$", r"^gpt-\d+(\.\d+)?-mini$", r"^gpt-\d+(\.\d+)?-(terra|sol)$", r"^gpt-\d"],
+    "anthropic": [r"^claude-haiku-\d", r"^claude-sonnet-\d", r"^claude-"],
+    "gemini": [r"^gemini-\d+(\.\d+)?-flash$", r"^gemini-\d+(\.\d+)?-flash-lite$", r"^gemini-\d+(\.\d+)?-pro$"],
+    "deepseek": [r"^deepseek-chat$", r"^deepseek-"],
+    "openrouter": [r"^openrouter/auto$", r":free$"],
+    "groq": [r"llama-\d.*versatile", r"llama", r"."],
+    "mistral": [r"^mistral-small-latest$", r"small", r"latest$"],
+    "xai": [r"^grok-\d+(\.\d+)?-mini", r"^grok-\d+(\.\d+)?$", r"^grok-"],
+}
+_MODEL_CACHE: dict[str, tuple[float, str]] = {}
+_SKIP = re.compile(r"(embed|tts|audio|realtime|transcribe|image|vision-preview|moderation|search|dall-e|whisper|guard|preview-\d|-instruct$|codex|computer|live)", re.I)
+
+
+def _natkey(m: str):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", m)]
+
+
+def pick_model(provider: str, models: list[str]) -> str | None:
+    usable = [m for m in models if not _SKIP.search(m)]
+    for pat in MODEL_PREFS.get(provider, []):
+        hits = [m for m in usable if re.search(pat, m)]
+        if hits:
+            # versi terbaru dulu; hindari snapshot bertanggal bila ada alias
+            hits.sort(key=lambda m: (bool(re.search(r"\d{4}-?\d{2}-?\d{2}$", m)), [-x if isinstance(x, int) else x for x in _natkey(m)]))
+            return hits[0]
+    return None
+
+
+def _model_gone(status: int, detail: str) -> bool:
+    d = detail.lower()
+    return status == 404 or (status == 400 and "model" in d and any(w in d for w in (
+        "not found", "does not exist", "no longer available", "deprecated", "decommissioned", "invalid model", "not supported", "unknown model", "retired")))
+
+
+async def _auto_model(provider: str, key: str) -> str | None:
+    hit = _MODEL_CACHE.get(provider)
+    if hit and time.monotonic() - hit[0] < 6 * 3600:
+        return hit[1]
+    try:
+        m = pick_model(provider, await list_models(provider, key))
+    except ApiError:
+        return None
+    if m:
+        _MODEL_CACHE[provider] = (time.monotonic(), m)
+    return m
+
+
 def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15))
 
 
-async def call_provider(provider, key, model, system, messages, temperature, max_tokens) -> tuple[str, dict]:
+async def _post_once(provider, key, model, system, messages, temperature, max_tokens):
     url, headers, body = _build(provider, key, model, system, messages, temperature, max_tokens, False)
     try:
         async with _client() as c:
             r = await c.post(url, headers=headers, json=body)
     except httpx.HTTPError as e:
         raise ApiError(f"Gagal terhubung ke {PROVIDERS[provider][3]}: {type(e).__name__}", "provider_unreachable", 502)
+    return r
+
+
+async def call_provider(provider, key, model, system, messages, temperature, max_tokens, auto_model=False) -> tuple[str, dict, str]:
+    """Panggil provider. Bila model default sudah tidak tersedia, pilih model terbaru otomatis.
+    Bila model menolak 'temperature', ulangi tanpa temperature."""
+    r = await _post_once(provider, key, model, system, messages, temperature, max_tokens)
+    if r.status_code == 400 and temperature is not None and "temperature" in _err_detail(r.content).lower():
+        temperature = None
+        r = await _post_once(provider, key, model, system, messages, None, max_tokens)
+    if r.status_code >= 400 and auto_model and _model_gone(r.status_code, _err_detail(r.content)):
+        alt = await _auto_model(provider, key)
+        if alt and alt != model:
+            model = alt
+            r = await _post_once(provider, key, model, system, messages, temperature, max_tokens)
     if r.status_code >= 400:
         raise _friendly(r.status_code, provider, _err_detail(r.content))
     try:
@@ -335,17 +411,44 @@ async def call_provider(provider, key, model, system, messages, temperature, max
     text, usage = _parse(provider, j)
     if not text.strip():
         raise ApiError("Model tidak mengembalikan jawaban (mungkin terfilter atau max_tokens terlalu kecil).", "empty_response", 502)
-    return text, usage
+    return text, usage, model
 
 
-async def stream_provider(provider, key, model, system, messages, temperature, max_tokens) -> AsyncIterator[tuple[str, dict | None]]:
+class _Retry(Exception):
+    def __init__(self, status: int, detail: str):
+        self.status, self.detail = status, detail
+
+
+async def stream_provider(provider, key, model, system, messages, temperature, max_tokens, auto_model=False, state=None) -> AsyncIterator[tuple[str, dict | None]]:
+    """Streaming dengan percobaan ulang yang sama seperti call_provider (sebelum ada teks terkirim)."""
+    state = state if state is not None else {}
+    state["model"] = model
+    for attempt in range(3):
+        try:
+            async for item in _stream_once(provider, key, state["model"], system, messages, temperature, max_tokens):
+                yield item
+            return
+        except _Retry as e:
+            if e.status == 400 and temperature is not None and "temperature" in e.detail.lower() and attempt < 2:
+                temperature = None
+                continue
+            if auto_model and attempt < 2 and _model_gone(e.status, e.detail):
+                alt = await _auto_model(provider, key)
+                if alt and alt != state["model"]:
+                    state["model"] = alt
+                    auto_model = False
+                    continue
+            raise _friendly(e.status, provider, e.detail)
+
+
+async def _stream_once(provider, key, model, system, messages, temperature, max_tokens) -> AsyncIterator[tuple[str, dict | None]]:
     url, headers, body = _build(provider, key, model, system, messages, temperature, max_tokens, True)
     fmt = PROVIDERS[provider][0]
     usage: dict = {"prompt_tokens": 0, "completion_tokens": 0}
     try:
         async with _client() as c, c.stream("POST", url, headers=headers, json=body) as r:
             if r.status_code >= 400:
-                raise _friendly(r.status_code, provider, _err_detail(await r.aread()))
+                raise _Retry(r.status_code, _err_detail(await r.aread()))
             async for line in r.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -448,10 +551,11 @@ def _memory_list(p: dict) -> list[str]:
 async def do_chat(request: Request, p: dict):
     key = _api_key(request, p)
     provider = resolve_provider(key, p.get("provider"))
+    auto_model = not p.get("model")
     model = str(p.get("model") or PROVIDERS[provider][2]).strip()
     if not re.fullmatch(r"[\w.\-/:@]{1,120}", model):
         raise ApiError("Nama model tidak valid.", "validation_error", 422)
-    temperature = _num(p, "temperature", 0, 2, 0.7)
+    temperature = None if p.get("temperature") in (None, "") else _num(p, "temperature", 0, 2, 0.7)
     max_tokens = _num(p, "max_tokens", 1, 8192, 1024, int)
     system = str(p.get("system") or DEFAULT_SYSTEM)[:8000]
     stream = _bool(p.get("stream"))
@@ -486,7 +590,8 @@ async def do_chat(request: Request, p: dict):
 
     if not stream:
         t0 = time.monotonic()
-        reply, usage = await call_provider(provider, key, model, system, convo, temperature, max_tokens)
+        reply, usage, model = await call_provider(provider, key, model, system, convo, temperature, max_tokens, auto_model)
+        base["model"] = model
         usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
         if msg is not None:
             await _save(sid, convo + [{"role": "assistant", "content": reply}], memory)
@@ -494,14 +599,16 @@ async def do_chat(request: Request, p: dict):
 
     async def gen():
         full = []
+        state: dict = {}
         try:
             yield _ev({"type": "start", **base})
-            async for piece, usage in stream_provider(provider, key, model, system, convo, temperature, max_tokens):
+            async for piece, usage in stream_provider(provider, key, model, system, convo, temperature, max_tokens, auto_model, state):
                 if usage is None:
                     full.append(piece)
                     yield _ev({"type": "delta", "delta": piece})
                 else:
                     reply = "".join(full)
+                    base["model"] = state.get("model", model)
                     usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
                     if msg is not None and reply:
                         await _save(sid, convo + [{"role": "assistant", "content": reply}], memory)

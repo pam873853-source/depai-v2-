@@ -17,7 +17,7 @@ $api = new DepaiApi($API_KEY);
 if (getenv('DEPAI_API_URL')) $api->api_url = getenv('DEPAI_API_URL');
 // $api->api_url  = 'https://depai-v2.vercel.app/api/v1';   // default, domain DEPAI
 // $api->provider = 'anthropic';                           // paksa provider (default: auto)
-// $api->model    = 'claude-sonnet-4-5';                   // ganti model
+// $api->model    = 'claude-sonnet-5-5';                   // ganti model
 // $api->system   = 'Kamu CS toko kopi yang ramah.';       // kepribadian bot
 $api->session = 'contoh-user-1';                           // riwayat & ingatan per pengguna
 

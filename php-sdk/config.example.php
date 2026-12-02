@@ -11,7 +11,7 @@
 return [
     'api_key'    => getenv('DEPAI_API_KEY') ?: 'ISI_API_KEY_KAMU_DI_SINI',
     'provider'   => getenv('DEPAI_PROVIDER') ?: 'auto',   // auto | openai | anthropic | gemini | deepseek | openrouter | groq | mistral | xai
-    'model'      => getenv('DEPAI_MODEL') ?: null,        // null = model default provider (mis. gpt-4o-mini, claude-haiku-4-5)
+    'model'      => getenv('DEPAI_MODEL') ?: null,        // null = model default provider (mis. gpt-6-luna, claude-haiku-5-5)
     'max_tokens' => 1024,
     // Kunci akses untuk api.php (opsional). Bila diisi, request wajib mengirim header: X-DEPAI-Key: <kunci ini>
     'access_key' => getenv('DEPAI_ACCESS_KEY') ?: '',

@@ -129,7 +129,7 @@ curl -X POST https://depai-v2.vercel.app/api/v1 \\
 Hasil:
 
 \`\`\`json
-{"ok": true, "provider": "anthropic", "provider_name": "Claude / Anthropic", "model": "claude-haiku-4-5",
+{"ok": true, "provider": "anthropic", "provider_name": "Claude / Anthropic", "model": "claude-haiku-5-5",
  "session": "user-123", "reply": "Halo! Ada yang bisa aku bantu?",
  "usage": {"prompt_tokens": 52, "completion_tokens": 11, "total_tokens": 63}, "memory": [], "time_ms": 820}
 \`\`\`
@@ -142,7 +142,7 @@ require 'DepaiApi.php';
 
 $api = new DepaiApi('API_KEY_AI_KAMU');   // ChatGPT / Claude / Gemini / DeepSeek / OpenRouter / Groq / Mistral / xAI
 $api->session = 'user-123';                // riwayat & ingatan per pengguna
-// $api->model = 'gpt-4o';   $api->system = 'Kamu CS toko kopi yang ramah.';
+// $api->model = 'gpt-6.1-terra';   $api->system = 'Kamu CS toko kopi yang ramah.';
 
 try {
     $api->remember('Nama pengguna Bos');
@@ -178,11 +178,11 @@ Uji coba otomatis: \`php tes-api.php\` (cek server) atau \`php tes-api.php API_K
 
 | Provider | Awalan key | Model default |
 |---|---|---|
-| ChatGPT / OpenAI | \`sk-proj-…\` / \`sk-…\` | gpt-4o-mini |
-| Claude / Anthropic | \`sk-ant-…\` | claude-haiku-4-5 |
-| Gemini / Google | \`AIza…\` | gemini-2.5-flash |
+| ChatGPT / OpenAI | \`sk-proj-…\` / \`sk-…\` | gpt-6-luna |
+| Claude / Anthropic | \`sk-ant-…\` | claude-haiku-5-5 |
+| Gemini / Google | \`AIza…\` | gemini-3.8-flash |
 | DeepSeek | \`sk-\` + 32 hex | deepseek-chat |
-| OpenRouter | \`sk-or-…\` | openai/gpt-4o-mini |
+| OpenRouter | \`sk-or-…\` | openrouter/auto |
 | Groq | \`gsk_…\` | llama-3.3-70b-versatile |
 | xAI (Grok) | \`xai-…\` | grok-3-mini |
 | Mistral | 32 karakter | mistral-small-latest |

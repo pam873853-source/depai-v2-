@@ -38,14 +38,14 @@ class DepaiAI
 
     /** Provider yang didukung: [format API, base URL, model default] */
     const PROVIDERS = [
-        'openai'     => ['openai',    'https://api.openai.com/v1',                       'gpt-4o-mini'],
+        'openai'     => ['openai',    'https://api.openai.com/v1',                       'gpt-6-luna'],
         'deepseek'   => ['openai',    'https://api.deepseek.com/v1',                     'deepseek-chat'],
-        'openrouter' => ['openai',    'https://openrouter.ai/api/v1',                    'openai/gpt-4o-mini'],
+        'openrouter' => ['openai',    'https://openrouter.ai/api/v1',                    'openrouter/auto'],
         'groq'       => ['openai',    'https://api.groq.com/openai/v1',                  'llama-3.3-70b-versatile'],
         'mistral'    => ['openai',    'https://api.mistral.ai/v1',                       'mistral-small-latest'],
         'xai'        => ['openai',    'https://api.x.ai/v1',                             'grok-3-mini'],
-        'anthropic'  => ['anthropic', 'https://api.anthropic.com/v1',                    'claude-haiku-4-5'],
-        'gemini'     => ['gemini',    'https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash'],
+        'anthropic'  => ['anthropic', 'https://api.anthropic.com/v1',                    'claude-haiku-5-5'],
+        'gemini'     => ['gemini',    'https://generativelanguage.googleapis.com/v1beta', 'gemini-3.8-flash'],
     ];
 
     /** Nama lain yang boleh dipakai di opsi 'provider' */
@@ -65,6 +65,7 @@ class DepaiAI
     /** @var string */ public $model;
     /** @var string */ public $system;
     /** @var float */  public $temperature;
+    /** @var bool */   private $temperatureSet = false;
     /** @var int */    public $maxTokens;
     /** @var int */    public $timeout;
     /** @var int */    public $historyChars;
@@ -101,6 +102,7 @@ class DepaiAI
         $this->model = (string)($options['model'] ?? $model);
         $this->system = (string)($options['system'] ?? self::DEFAULT_SYSTEM);
         $this->temperature = (float)($options['temperature'] ?? 0.7);
+        $this->temperatureSet = isset($options['temperature']);
         $this->maxTokens = (int)($options['max_tokens'] ?? 1024);
         $this->timeout = (int)($options['timeout'] ?? 90);
         $this->historyChars = (int)($options['history_chars'] ?? 6000); // hemat token: riwayat lama dipangkas
@@ -239,8 +241,15 @@ class DepaiAI
                 'headers' => ['x-goog-api-key: ' . $this->apiKey]];
         }
         // format OpenAI (ChatGPT, DeepSeek, OpenRouter, Groq, Mistral, xAI)
-        $body = ['model' => $model, 'messages' => array_merge([['role' => 'system', 'content' => $system]], $messages),
-            'temperature' => $temp, 'max_tokens' => $max];
+        $body = ['model' => $model, 'messages' => array_merge([['role' => 'system', 'content' => $system]], $messages)];
+        if ($this->provider === 'openai') {
+            // model OpenAI terbaru (GPT-5/6): max_completion_tokens, temperature hanya bila diatur manual
+            $body['max_completion_tokens'] = max($max, 4096);
+            if (isset($options['temperature']) || $this->temperatureSet) $body['temperature'] = $temp;
+        } else {
+            $body['temperature'] = $temp;
+            $body['max_tokens'] = $max;
+        }
         if ($stream) $body['stream'] = true;
         $headers = ['Authorization: Bearer ' . $this->apiKey];
         if ($this->provider === 'openrouter') {
