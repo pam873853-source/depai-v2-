@@ -326,10 +326,27 @@ export const CALL_VOICES = [
   { id: "multi_female_cesna_v3_uranus_bigtts", name: "Cesna", desc: "Hangat & ramah (lebih formal)" },
 ];
 export const DEFAULT_CALL_VOICE = CALL_VOICES[0].id;
+// Suara kloning berizin (ElevenLabs) — muncul paling atas & jadi default bila server sudah dikonfigurasi.
+export const CLONE_VOICE_ID = "eleven_sylvi";
+let cloneLoaded = null;
+export function loadCloneVoice() {
+  if (!cloneLoaded) {
+    cloneLoaded = api.get("/api/tts/voices").then((r) => {
+      const c = r?.clone;
+      if (c && !CALL_VOICES.some((v) => v.id === CLONE_VOICE_ID)) {
+        CALL_VOICES.unshift({ id: CLONE_VOICE_ID, name: c.name || "Sylvi", desc: "Suara manusia natural (kloning berizin)" });
+      }
+      if (c && !loadVoiceSettings().cloneDefaulted) saveVoiceSettings({ callVoice: CLONE_VOICE_ID, cloneDefaulted: true }); // sekali: pindah ke suara kloning
+      return !!c;
+    }).catch(() => { cloneLoaded = null; return false; });
+  }
+  return cloneLoaded;
+}
 export const CALL_VOICE_SAMPLE = "Hai, ini suaraku kalau lagi ngobrol sama kamu. Enak didengar nggak? Hehe, kalau cocok, pilih aku aja ya.";
 export function getCallVoice() {
   const v = loadVoiceSettings().callVoice;
-  return CALL_VOICES.some((x) => x.id === v) ? v : DEFAULT_CALL_VOICE;
+  if (CALL_VOICES.some((x) => x.id === v)) return v;
+  return CALL_VOICES.some((x) => x.id === CLONE_VOICE_ID) ? CLONE_VOICE_ID : DEFAULT_CALL_VOICE;
 }
 export const setCallVoice = (id) => saveVoiceSettings({ callVoice: id });
 

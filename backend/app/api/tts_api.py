@@ -6,6 +6,10 @@ Mesin utama : ByteDance Seed-TTS 3.0 (mesin suara yang sama dengan asisten Dola 
               suara cewek muda Indonesia yang smooth, hangat, dan tidak kaku.
 Cadangan    : Gemini TTS (suara lama: Leda, Despina, dst.) bila Seed gagal / tidak tersedia.
 Memakai API key OpenRouter milik user (atau key server). Hanya untuk Chat Mode di frontend.
+
+Suara kloning berizin (opsional): ElevenLabs. Aktif bila ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID di-set
+(voice ID hasil Instant Voice Clone dari rekaman milik sendiri / orang yang sudah memberi izin).
+ID suara di aplikasi: "eleven_sylvi" — dipakai default untuk telepon Sylvi, cadangan otomatis ke Seed-TTS Sylvia.
 """
 from __future__ import annotations
 
@@ -56,6 +60,42 @@ CALL_INSTRUCTIONS = os.getenv("TTS_CALL_INSTRUCTIONS", (
     "and breaths. Sound spontaneous and genuinely engaged, never formal, never like a customer service agent, "
     "an announcer, or someone reading a script."))
 
+# ---- ElevenLabs (suara kloning berizin)
+CLONE_ID = "eleven_sylvi"
+ELEVEN_BASE = os.getenv("ELEVENLABS_BASE_URL", "https://api.elevenlabs.io/v1")
+ELEVEN_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+CLONE_NAME = os.getenv("ELEVENLABS_VOICE_NAME", "Sylvi")
+CLONE_FALLBACK = "multi_female_bv161dialogue_v3_uranus_bigtts"  # Seed-TTS Sylvia
+
+
+def _f(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, default))
+    except ValueError:
+        return default
+
+
+def eleven_key() -> str:
+    return os.getenv("ELEVENLABS_API_KEY", "").strip()
+
+
+def eleven_voice() -> str:
+    return os.getenv("ELEVENLABS_VOICE_ID", "").strip()
+
+
+def clone_ready() -> bool:
+    return bool(eleven_key() and eleven_voice())
+
+
+def eleven_settings(style: str | None) -> dict:
+    """Stabilitas agak rendah = intonasi lebih hidup & manusiawi (gaya ngobrol), similarity tinggi = mirip aslinya."""
+    call = style == "call"
+    return {"stability": _f("ELEVENLABS_STABILITY", 0.38 if call else 0.5),
+            "similarity_boost": _f("ELEVENLABS_SIMILARITY", 0.85),
+            "style": _f("ELEVENLABS_STYLE", 0.35 if call else 0.2),
+            "use_speaker_boost": True}
+
+
 # ---- Gemini TTS (cadangan & pilihan suara lama)
 GEMINI_VOICES = {
     "Leda": "Muda & ceria",
@@ -71,7 +111,7 @@ GEMINI_VOICES = {
     "Erinome": "Jernih",
     "Autonoe": "Cerah",
 }
-FEMALE_VOICES = {**SEED_VOICES, **GEMINI_VOICES}  # semua suara yang diizinkan (semuanya perempuan)
+FEMALE_VOICES = {**SEED_VOICES, **GEMINI_VOICES, CLONE_ID: "Suara kloning berizin (ElevenLabs)"}  # semua suara yang diizinkan (semuanya perempuan)
 DEFAULT_VOICE = os.getenv("TTS_VOICE", "multi_female_cesna_v3_uranus_bigtts")
 if DEFAULT_VOICE not in FEMALE_VOICES:
     DEFAULT_VOICE = "multi_female_cesna_v3_uranus_bigtts"
@@ -108,7 +148,9 @@ def _attempts(voice: str, speed: float, style: str | None = None) -> list[dict]:
 
 @router.get("/voices")
 async def voices():
-    return {"default": DEFAULT_VOICE, "voices": [
+    clone = {"id": CLONE_ID, "name": CLONE_NAME, "engine": "elevenlabs"} if clone_ready() else None
+    return {"default": DEFAULT_VOICE, "clone": clone, "voices": [
+        *([{"id": CLONE_ID, "label": f"{CLONE_NAME} — suara kloning natural", "engine": "elevenlabs"}] if clone else []),
         *({"id": k, "label": v, "engine": "seed"} for k, v in SEED_VOICES.items()),
         *({"id": k, "label": v, "engine": "gemini"} for k, v in GEMINI_VOICES.items())]}
 
@@ -123,6 +165,18 @@ async def speak(body: TTSIn, user=CurrentUser):
         _CACHE.move_to_end(key)
         data, mtype = _CACHE[key]
         return Response(data, media_type=mtype, headers={"Cache-Control": "private, max-age=86400"})
+    if voice == CLONE_ID:
+        if clone_ready():
+            try:
+                data = await _eleven(text, speed, body.style)
+                _CACHE[key] = (data, "audio/mpeg")
+                while len(_CACHE) > _CACHE_MAX:
+                    _CACHE.popitem(last=False)
+                return Response(data, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})
+            except ProviderError:
+                pass  # ElevenLabs gagal/kuota habis → cadangan Seed-TTS Sylvia
+        voice = CLONE_FALLBACK
+        key = hashlib.sha256(f"{voice}|{speed:.2f}|{body.style}|{text}".encode()).hexdigest()
     api_key = await openrouter.get_user_key(user["id"])
     last: ProviderError | None = None
     async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=15)) as c:
@@ -148,3 +202,21 @@ async def speak(body: TTSIn, user=CurrentUser):
             if r.status_code in (401, 402):
                 break  # key/kredit bermasalah: model lain juga akan gagal
     raise last or ProviderError("Suara AI tidak tersedia saat ini.", code="tts_unavailable", retryable=True)
+
+
+async def _eleven(text: str, speed: float, style: str | None) -> bytes:
+    settings_ = eleven_settings(style)
+    if abs(speed - 1.0) > 0.01:
+        settings_["speed"] = max(0.7, min(1.2, round(speed, 2)))  # batas speed ElevenLabs
+    payload = {"text": text, "model_id": ELEVEN_MODEL, "voice_settings": settings_}
+    if ELEVEN_MODEL != "eleven_multilingual_v2":
+        payload["language_code"] = "id"  # multilingual_v2 tidak menerima language_code
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=15)) as c:
+            r = await c.post(f"{ELEVEN_BASE}/text-to-speech/{eleven_voice()}", params={"output_format": "mp3_44100_128"},
+                             headers={"xi-api-key": eleven_key(), "accept": "audio/mpeg"}, json=payload)
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"Koneksi ElevenLabs gagal: {exc.__class__.__name__}", code="network_error", retryable=True)
+    if r.status_code == 200 and r.headers.get("content-type", "").startswith("audio/") and r.content:
+        return r.content
+    raise ProviderError(f"ElevenLabs error {r.status_code}", code="tts_unavailable", retryable=True)

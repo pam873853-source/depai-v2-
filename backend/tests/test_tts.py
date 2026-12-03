@@ -109,3 +109,35 @@ def test_tts_call_style_uses_casual_instructions(monkeypatch):
     assert len(seen) == 2 and seen[1]["instructions"] == tts_api.SEED_INSTRUCTIONS  # cache dipisah per gaya
     for v in ("multi_female_cesnaoc_v3_uranus_bigtts", "multi_female_cesnaft_v3_uranus_bigtts", "multi_female_emohindunlia_v3_uranus_bigtts"):
         assert v in tts_api.SEED_VOICES
+
+
+def test_tts_clone_elevenlabs_and_fallback(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test")
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID", "vid123")
+    seen = []
+    fail = {"on": False}
+
+    def handler(req):
+        if "elevenlabs" in str(req.url):
+            seen.append(("el", str(req.url), json.loads(req.content), req.headers["xi-api-key"]))
+            if fail["on"]:
+                return httpx.Response(429, json={"detail": "quota"})
+            return httpx.Response(200, content=MP3, headers={"content-type": "audio/mpeg"})
+        seen.append(("or", json.loads(req.content)))
+        return httpx.Response(200, content=MP3, headers={"content-type": "audio/mpeg"})
+    _patch(monkeypatch, handler)
+    v = asyncio.run(tts_api.voices())
+    assert v["clone"]["id"] == tts_api.CLONE_ID
+    r = asyncio.run(tts_api.speak(tts_api.TTSIn(text="Hai kamu", voice=tts_api.CLONE_ID, style="call"), user={"id": 1}))
+    assert r.body == MP3
+    kind, url, body, key = seen[0]
+    assert "/text-to-speech/vid123" in url and key == "el-test" and body["text"] == "Hai kamu"
+    assert body["voice_settings"]["stability"] < 0.5
+    fail["on"] = True
+    asyncio.run(tts_api.speak(tts_api.TTSIn(text="Lagi", voice=tts_api.CLONE_ID, style="call"), user={"id": 1}))
+    assert seen[-1][0] == "or" and seen[-1][1]["voice"] == tts_api.CLONE_FALLBACK
+
+
+def test_tts_clone_hidden_without_config(monkeypatch):
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    assert asyncio.run(tts_api.voices())["clone"] is None

@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { Check, ChevronDown, Mic, MicOff, PhoneOff } from "lucide-react";
 import { streamChat } from "../services/api";
-import { CALL_VOICES, CALL_VOICE_SAMPLE, getCallVoice, setCallVoice, speak, stopSpeaking } from "../services/tts";
+import { CALL_VOICES, CALL_VOICE_SAMPLE, getCallVoice, loadCloneVoice, setCallVoice, speak, stopSpeaking } from "../services/tts";
 import { Logo } from "./Logo";
 
 const SR = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
@@ -130,6 +130,8 @@ export default function VoiceCall({ open, onClose, conversationId, model, onConv
     const t = setInterval(() => setSecs((s) => s + 1), 1000);
     (async () => {
       setPhase("connecting");
+      await Promise.race([loadCloneVoice(), new Promise((r) => setTimeout(r, 1500))]);
+      setVoiceId(getCallVoice());
       await say(GREETINGS[Math.floor(Math.random() * GREETINGS.length)]);
       listen();
     })();

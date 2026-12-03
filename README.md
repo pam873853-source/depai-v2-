@@ -337,3 +337,18 @@ Keterbatasan jujur di Vercel (belum diuji di Vercel sungguhan; Vercel Services m
 ## DEPAI PHP SDK
 
 Folder [`php-sdk/`](php-sdk/) berisi kode PHP khusus DEPAI yang bisa memakai API key AI mana saja (ChatGPT, Claude, Gemini, DeepSeek, OpenRouter, Groq, Mistral, xAI) dengan deteksi otomatis. Termasuk halaman chat web, REST API, chat terminal, ingatan, dan streaming. Paket siap unduh tersedia di `/downloads/depai-php-sdk.zip` dan panduannya di halaman `/docs`.
+
+## Suara telepon Sylvi (kloning suara berizin, opsional)
+
+Telepon DEPAI bisa memakai suara manusia hasil kloning lewat ElevenLabs. Pakai hanya rekaman suaramu sendiri
+atau orang yang sudah memberi izin — jangan suara dari video/aplikasi orang lain.
+
+1. Buat Instant Voice Clone di ElevenLabs (Voices → Add voice → Instant Voice Clone) dari rekaman 1–3 menit
+   yang jernih, gaya ngobrol santai.
+2. Salin **Voice ID**-nya, lalu set env di Vercel (Project → Settings → Environment Variables):
+   - `ELEVENLABS_API_KEY` — API key ElevenLabs
+   - `ELEVENLABS_VOICE_ID` — voice ID hasil kloning
+   - opsional: `ELEVENLABS_VOICE_NAME` (default `Sylvi`), `ELEVENLABS_MODEL` (default `eleven_multilingual_v2`),
+     `ELEVENLABS_STABILITY` (0.38), `ELEVENLABS_SIMILARITY` (0.85), `ELEVENLABS_STYLE` (0.35)
+3. Redeploy. Suara "Sylvi" muncul paling atas di pemilih suara telepon dan otomatis jadi default.
+   Bila ElevenLabs gagal / kuota habis, telepon otomatis memakai suara Seed-TTS Sylvia.
