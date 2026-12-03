@@ -141,3 +141,9 @@ def test_tts_clone_elevenlabs_and_fallback(monkeypatch):
 def test_tts_clone_hidden_without_config(monkeypatch):
     monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
     assert asyncio.run(tts_api.voices())["clone"] is None
+
+
+def test_tts_clone_default_voice_id(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test")
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
+    assert tts_api.eleven_voice() == "Wqclo0zByd49jo8dSPFk" and tts_api.clone_ready()

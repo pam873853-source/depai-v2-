@@ -7,7 +7,7 @@ Mesin utama : ByteDance Seed-TTS 3.0 (mesin suara yang sama dengan asisten Dola 
 Cadangan    : Gemini TTS (suara lama: Leda, Despina, dst.) bila Seed gagal / tidak tersedia.
 Memakai API key OpenRouter milik user (atau key server). Hanya untuk Chat Mode di frontend.
 
-Suara kloning berizin (opsional): ElevenLabs. Aktif bila ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID di-set
+Suara kloning berizin (opsional): ElevenLabs. Aktif bila ELEVENLABS_API_KEY di-set (voice ID default Wqclo0zByd49jo8dSPFk, bisa ditimpa ELEVENLABS_VOICE_ID)
 (voice ID hasil Instant Voice Clone dari rekaman milik sendiri / orang yang sudah memberi izin).
 ID suara di aplikasi: "eleven_sylvi" — dipakai default untuk telepon Sylvi, cadangan otomatis ke Seed-TTS Sylvia.
 """
@@ -65,6 +65,7 @@ CLONE_ID = "eleven_sylvi"
 ELEVEN_BASE = os.getenv("ELEVENLABS_BASE_URL", "https://api.elevenlabs.io/v1")
 ELEVEN_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
 CLONE_NAME = os.getenv("ELEVENLABS_VOICE_NAME", "Sylvi")
+DEFAULT_ELEVEN_VOICE = "Wqclo0zByd49jo8dSPFk"  # suara Sylvi (ElevenLabs) — bisa ditimpa ELEVENLABS_VOICE_ID
 CLONE_FALLBACK = "multi_female_bv161dialogue_v3_uranus_bigtts"  # Seed-TTS Sylvia
 
 
@@ -80,7 +81,7 @@ def eleven_key() -> str:
 
 
 def eleven_voice() -> str:
-    return os.getenv("ELEVENLABS_VOICE_ID", "").strip()
+    return os.getenv("ELEVENLABS_VOICE_ID", "").strip() or DEFAULT_ELEVEN_VOICE
 
 
 def clone_ready() -> bool:
