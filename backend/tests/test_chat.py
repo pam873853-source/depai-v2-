@@ -151,3 +151,19 @@ def test_normal_mode_auto_searches_news(client, with_key):
 def test_normal_mode_greeting_does_not_search(client, with_key):
     evs = stream_events(client, {"message": "apa kabar?", "model": "depai-v2", "mode": "normal"})
     assert not [e for e in evs if e["type"] == "tool_start" and e["name"] == "web_search"]
+
+
+def test_brief_request_uses_tiny_prompt(client, with_key):
+    from app.services.knowledge import BRIEF_PROMPT
+    from app.services.token_saver import est_tokens
+    from tests.fake_openrouter import LAST_STREAM
+    # isi riwayat dulu supaya terbukti riwayat panjang tidak ikut terkirim
+    first = stream_events(client, {"message": "jelaskan detail lengkap tentang galaksi bima sakti", "model": "depai-v2"})
+    cid = [e for e in first if e["type"] == "start"][0]["conversation_id"]
+    stream_events(client, {"message": "jelasin singkat tentang tata surya", "model": "depai-v2", "conversation_id": cid})
+    msgs = LAST_STREAM["messages"]
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    sys_text = msgs[0]["content"] if isinstance(msgs[0]["content"], str) else msgs[0]["content"][0]["text"]
+    assert sys_text.startswith(BRIEF_PROMPT[:30])
+    assert est_tokens(sys_text) + est_tokens("jelasin singkat tentang tata surya") <= 100
+    assert LAST_STREAM["max_tokens"] <= 260

@@ -40,8 +40,30 @@ def needs_web(text: str) -> bool:
     return bool(_NEWS.search(t) or _SEARCH_VERB.search(t) or _YEAR.search(t))
 
 
+_BRIEF = re.compile(r"\b(singkat|singkatnya|ringkas|ringkasnya|pendek|sekilas|intinya|garis besar|gak usah panjang|"
+                    r"nggak usah panjang|tidak usah panjang|tl;?dr|satu paragraf|1 paragraf|dalam \d+ kalimat|\d+ kalimat)\b", re.I)
+_PERSONAL = re.compile(r"\b(aku|saya|gue|gw|ku|namaku|proyekku|projekku|punyaku|kemarin kita|tadi)\b", re.I)
+
+
+def wants_brief(text: str) -> bool:
+    """Pengguna minta jawaban singkat → prompt mini + jawaban ±200 token (super hemat)."""
+    t = (text or "").strip()
+    return bool(t) and len(t) <= 400 and "```" not in t and bool(_BRIEF.search(t))
+
+
+def is_personal(text: str) -> bool:
+    return bool(_PERSONAL.search(text or ""))
+
+
+# Prompt sistem mini untuk jawaban singkat (±40 token, bukan ±130 + addendum ±400).
+BRIEF_PROMPT = ("Kamu DEPAI, asisten AI dari DEPAI AI. Pakai bahasa pengguna. Jawab SINGKAT, padat & akurat: "
+                "maks 120 kata, boleh 3-5 poin pendek, tanpa pembuka/penutup. Tolak permintaan berbahaya.")
+
+
 def needs_detail(text: str) -> bool:
     t = (text or "").strip()
+    if wants_brief(t):
+        return False
     return bool(t) and bool(_DETAIL.search(t)) and (bool(_ASK_MORE.search(t)) or t.endswith("?"))
 
 

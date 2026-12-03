@@ -291,8 +291,13 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         auto_web = (mode == "normal" and not attachments and settings.auto_web_search
                     and knowledge.needs_web(text))
         deep = mode != "computer" and not voice and knowledge.needs_detail(text)
-        short = lite and not voice and not auto_web and not deep and token_saver.is_light_message(text, attachments)
-        if lite:
+        # "jelaskan singkat …" → mode super hemat: prompt mini (±40 token) & jawaban ±200 token
+        brief = (settings.brief_mode and mode in ("normal", "search") and not voice and not attachments and not project_id
+                 and knowledge.wants_brief(text))
+        short = lite and not voice and not auto_web and not deep and not brief and token_saver.is_light_message(text, attachments)
+        if brief:
+            sys_parts = [knowledge.BRIEF_PROMPT] + ([f"Tanggal: {datetime.now(timezone.utc):%Y-%m-%d}."] if (auto_web or mode == "search") else [])
+        elif lite:
             sys_parts = [LITE_PROMPTS[resolved.model_key], f"Tanggal: {datetime.now(timezone.utc):%Y-%m-%d}."]
         else:
             sys_parts = [resolved.system_prompt, f"Tanggal hari ini (UTC): {now}."]
@@ -309,7 +314,7 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         if settings.credit_saver and not voice and not lite:
             sys_parts.append("HEMAT KREDIT: jawab padat dan langsung ke inti, tanpa basa-basi, pengulangan, atau ringkasan penutup yang tidak perlu. "
                              "Tetap lengkap dan akurat bila pengguna meminta detail, kode, atau penjelasan panjang.")
-        if mem_on:
+        if mem_on and (not brief or knowledge.is_personal(text)):
             try:
                 sys_parts.append(await memory_svc.context_block(user_id, project_id, query=text, compact=lite))
             except Exception:  # memori tidak boleh menggagalkan chat
@@ -364,6 +369,8 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         out_tokens = model_svc.clamp_output_tokens(resolved)
         if voice:
             out_tokens = min(out_tokens, settings.voice_call_max_tokens)
+        elif brief:  # diminta singkat → ±200 token jawaban
+            out_tokens = min(out_tokens, settings.brief_max_output)
         elif short:  # obrolan/pertanyaan ringan → jawaban singkat (target ±90 token)
             out_tokens = min(out_tokens, settings.chat_short_max_output)
         elif deep or auto_web:  # penjelasan lengkap / rangkuman berita: beri ruang jawaban lebih panjang
@@ -373,7 +380,12 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         budget = min(int(us["max_context_tokens"]), int(window * 0.75) - out_tokens)
         hist_budget = max(0 if lite else 1500, budget - ctx_svc.est_tokens(system) - ctx_svc.est_tokens(att_text) - ctx_svc.est_tokens(text))
         hist_budget = token_saver.history_budget(hist_budget)
-        history, dropped = await ctx_svc.history_messages(conv, hist_budget, exclude_id=um["id"])
+        if brief:  # cukup konteks pesan terakhir agar prompt tetap ±100 token
+            hist_budget = min(hist_budget, settings.brief_history_tokens)
+        if brief and hist_budget <= 0:
+            history, dropped = [], []  # pertanyaan singkat berdiri sendiri: tanpa riwayat & tanpa ringkasan
+        else:
+            history, dropped = await ctx_svc.history_messages(conv, hist_budget, exclude_id=um["id"])
         history = token_saver.slim_history(history)
         summary = conv.get("summary")
         if token_saver.should_summarize(dropped) and us["auto_summarize"]:
@@ -384,7 +396,7 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
             ev.update(status="success" if summary else "error", output="Ringkasan diperbarui" if summary else "Gagal merangkum")
             yield {"type": "tool_end", **ev}
             events.append(ev)
-        if summary:
+        if summary and not brief:
             system += f"\n\nRINGKASAN PERCAKAPAN SEBELUMNYA:\n{summary}"
 
         msgs: list[dict] = [{"role": "system", "content": system}]
@@ -395,7 +407,7 @@ async def run_chat(user: dict, req: dict) -> AsyncIterator[dict]:
         params: dict = {"model": resolved.model_id, "max_tokens": out_tokens}
         if openrouter.supports(resolved.meta, "temperature"):
             params["temperature"] = resolved.temperature
-        if voice or short:  # telepon & obrolan ringan: tanpa "berpikir" (token reasoning dihitung sebagai token jawaban)
+        if voice or short or brief:  # telepon & obrolan ringan: tanpa "berpikir" (token reasoning dihitung sebagai token jawaban)
             params.update(token_saver.no_reasoning_params(resolved.meta))
         else:
             params.update(token_saver.reasoning_params(resolved.model_key, resolved.meta))

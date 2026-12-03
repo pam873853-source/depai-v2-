@@ -21,3 +21,9 @@ def test_needs_detail_for_science():
 def test_news_query():
     assert k.news_query("tolong kasus chelsea viral").endswith("berita terbaru")
     assert k.news_query("berita gempa") == "berita gempa"
+
+
+def test_brief_requests():
+    for t in ("jelasin singkat tentang tata surya", "ringkasnya apa itu black hole", "jelaskan dalam 3 kalimat soal bintang"):
+        assert k.wants_brief(t) and not k.needs_detail(t), t
+    assert not k.wants_brief("jelaskan tata surya lengkap")

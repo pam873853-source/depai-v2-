@@ -103,6 +103,10 @@ class Settings:
     auto_web_search: bool = field(default_factory=lambda: _bool("AUTO_WEB_SEARCH", True))
     # Batas token jawaban untuk penjelasan mendalam (sains/astronomi) & rangkuman berita
     knowledge_max_output: int = field(default_factory=lambda: _int("KNOWLEDGE_MAX_OUTPUT", 3000))
+    # Jawaban singkat ("jelaskan singkat …"): prompt mini, tanpa memori/riwayat panjang, output dibatasi
+    brief_mode: bool = field(default_factory=lambda: _bool("BRIEF_MODE", True))
+    brief_max_output: int = field(default_factory=lambda: _int("BRIEF_MAX_OUTPUT", 260))
+    brief_history_tokens: int = field(default_factory=lambda: _int("BRIEF_HISTORY_TOKENS", 0))
     memory_block_chars_lite: int = field(default_factory=lambda: _int("MEMORY_BLOCK_CHARS_LITE", 300))
     memory_enabled: bool = field(default_factory=lambda: _bool("DEPAI_MEMORY", True))
     terminal_timeout: int = field(default_factory=lambda: _int("TERMINAL_TIMEOUT", 900))
